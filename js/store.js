@@ -36,7 +36,7 @@ const Store = (() => {
     ];
   }
 
-  const DATA_VERSION = 11;
+  const DATA_VERSION = 12;
 
   /* ---- トレードルール (閾値の変更はここを編集) ----
      上にあるほど強い制限。複数成立時は最初に成立したものを表示する。
@@ -76,7 +76,8 @@ const Store = (() => {
     }
   }
 
-  /* ---- 固定食材 (分量あたりの PFC)。値の変更はここを編集 ---- */
+  /* ---- 初期登録される食材 (分量あたりの PFC)。値の変更はここを編集。
+     常時表示される「固定食材」ではなく、新規インストール時に登録される初期ラインナップ ---- */
   const DEFAULT_FOODS = [
     // [名前, 分量, P, F, C]
     ['キウイ', '1個', 0.9, 0.2, 11.5],
@@ -92,7 +93,7 @@ const Store = (() => {
       version: DATA_VERSION,
       settings: { proteinTarget: 100, fatTarget: 60, carbTarget: 250 },
       templates: DEFAULT_FOODS.map(([name, unit, p, f, c], i) => ({
-        id: 'd' + (i + 1), name, unit, p, f, c, isDefault: true, sortOrder: i, lastUsedAt: 0,
+        id: 'd' + (i + 1), name, unit, p, f, c, sortOrder: i, lastUsedAt: 0,
       })),
       schedules: defaultSchedules(),
       days: {},
@@ -124,6 +125,7 @@ const Store = (() => {
     if (s.version === 8) migrateV9(s);
     if (s.version === 9) migrateV10(s);
     if (s.version === 10) migrateV11(s);
+    if (s.version === 11) migrateV12(s);
     return s;
   }
 
@@ -267,6 +269,21 @@ const Store = (() => {
     s.version = 11;
   }
 
+  // v12: 固定食材の概念を廃止 (2026-11-23)。日によって食べるものが変わるため、
+  // 常時表示をやめて「その日に食べたものだけを積む」方式にする。
+  // 食材自体は登録済みリストとして全て残し、「＋ 追加」から選べる。
+  // 各日の未チェック (0) の行は、固定食材を自動投入していた名残なので掃除する
+  // (チェック済みの記録はそのまま残す)
+  function migrateV12(s) {
+    s.templates.forEach((t) => { delete t.isDefault; });
+    for (const day of Object.values(s.days)) {
+      for (const [id, qty] of Object.entries(day.food)) {
+        if (qty === 0) delete day.food[id];
+      }
+    }
+    s.version = 12;
+  }
+
   let state;
   try {
     state = migrate(JSON.parse(localStorage.getItem(KEY))) || defaultState();
@@ -327,26 +344,20 @@ const Store = (() => {
 
   /* ---- 日次レコード ---- */
 
-  // その日のレコードを保証する (固定食材は全て未チェックで生成し、食べたものにチェックを入れる)。冪等。
-  // 今日については、後から追加された固定食材を未チェックで補充する。
+  // その日のレコードを保証する。冪等。
+  // 食事は空で始まり、その日に食べたものだけを「＋ 追加」から積む
+  // (日によって食べるものが変わるため、常時表示される固定食材は持たない)
   function ensureDay(key) {
     let day = state.days[key];
     if (!day) {
-      const food = {};
-      state.templates.filter((t) => t.isDefault).forEach((t) => { food[t.id] = 0; });
       day = state.days[key] = {
         trade: { stock: 0, hi: 0, lo: 0 },
-        food,
+        food: {},
         training: { done: {} },
       };
       save();
     } else if (key === todayKey()) {
-      let changed = false;
-      state.templates.filter((t) => t.isDefault).forEach((t) => {
-        if (!(t.id in day.food)) { day.food[t.id] = 0; changed = true; }
-      });
-      if (!day.training || !day.training.done) { day.training = { done: {} }; changed = true; }
-      if (changed) save();
+      if (!day.training || !day.training.done) { day.training = { done: {} }; save(); }
     }
     return day;
   }
@@ -363,7 +374,7 @@ const Store = (() => {
   function addTemplate(name, unit, p, f, c) {
     const t = {
       id: 'x' + Date.now(), name, unit, p, f, c,
-      isDefault: false, sortOrder: Date.now(), lastUsedAt: Date.now(),
+      sortOrder: Date.now(), lastUsedAt: Date.now(),
     };
     state.templates.push(t);
     save();
@@ -384,11 +395,9 @@ const Store = (() => {
     save();
   }
 
-  // 追加食材の一覧 (最近使った順)。limit 省略で全件
+  // 登録済み食材の一覧 (最近使った順)。limit 省略で全件
   function recentTemplates(limit) {
-    const list = state.templates
-      .filter((t) => !t.isDefault)
-      .sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+    const list = state.templates.slice().sort((a, b) => b.lastUsedAt - a.lastUsedAt);
     return limit ? list.slice(0, limit) : list;
   }
 
@@ -542,7 +551,6 @@ const Store = (() => {
       name: str(t.name, 60),
       unit: str(t.unit, 20),
       p: num(t.p, 0, 10000), f: num(t.f, 0, 10000), c: num(t.c, 0, 10000),
-      isDefault: t.isDefault === true,
       sortOrder: num(t.sortOrder, 0, 1e6),
       lastUsedAt: num(t.lastUsedAt, 0, 1e15),
     })).filter((t) => t.name);

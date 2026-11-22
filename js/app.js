@@ -172,11 +172,7 @@
         `<span class="checkmark"></span><span class="food-name">${name}${unit}</span>${stepper}</li>`;
     };
 
-    const defaults = entries.filter((e) => e.template.isDefault);
-    const extras = entries.filter((e) => !e.template.isDefault);
-    $('#food-list-default').innerHTML = defaults.map(row).join('');
-    $('#food-list-extra').innerHTML = extras.map(row).join('');
-    $('#food-extra-wrap').hidden = extras.length === 0;
+    $('#food-list').innerHTML = entries.map(row).join('');
   }
 
   function bindFoodList(sel) {
@@ -199,8 +195,7 @@
       updateTopbar();
     });
   }
-  bindFoodList('#food-list-default');
-  bindFoodList('#food-list-extra');
+  bindFoodList('#food-list');
 
   /* ---- Training (1日複数種目) ---- */
   function renderTraining(day) {
@@ -463,7 +458,6 @@
 
   function renderExtrasEditor() {
     const extras = Store.state.templates
-      .filter((t) => !t.isDefault)
       .sort((a, b) => b.lastUsedAt - a.lastUsedAt);
     $('#extras-group').hidden = extras.length === 0;
     $('#extras-list').innerHTML = extras.map((t) => {
