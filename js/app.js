@@ -5,9 +5,16 @@
   const $ = (sel) => document.querySelector(sel);
   const WEEKDAY_JA = ['月', '火', '水', '木', '金', '土', '日'];
 
+  /* 2026-12 からの試運用: Trade だけを表示する (2026-11-28)。
+     Food / Training はデータもコードも残したまま、画面だけ隠している。
+     試運用をやめる判断になったら、ここを false に戻すだけで
+     2026年7〜11月の食事・トレーニングの記録ごと元の3カード構成に戻る。 */
+  const TRIAL_TRADE_ONLY = true;
+
   let currentTab = 'today';
   let currentDayKey = Store.todayKey();
   let historyScope = 'weekly'; // 週が最重要画面
+  let currentInst = 'all'; // History の銘柄 (all / stock / future)
   const offsets = { daily: 0, weekly: 0, monthly: 0, yearly: 0 };
   let selectedCalKey = null;
 
@@ -34,6 +41,7 @@
     const day = Store.ensureDay(currentDayKey);
     updateTopbar();
     renderTradeInputs(day);
+    if (TRIAL_TRADE_ONLY) return;
     renderPFC(day);
     renderFoodLists(day);
     renderTraining(day);
@@ -47,10 +55,9 @@
     $('#day-next').disabled = currentDayKey >= Store.todayKey();
     $('#btn-today-back').hidden = !onToday || currentDayKey === Store.todayKey();
     // 達成した日は日付の横に点が灯る
-    $('#topbar-title').innerHTML = onToday
-      ? esc(titleFor(currentDayKey)) +
-        (Store.isDayComplete(currentDayKey) ? '<span class="day-dot" role="img" aria-label="達成"></span>' : '')
-      : 'History';
+    const dot = !TRIAL_TRADE_ONLY && Store.isDayComplete(currentDayKey)
+      ? '<span class="day-dot" role="img" aria-label="達成"></span>' : '';
+    $('#topbar-title').innerHTML = onToday ? esc(titleFor(currentDayKey)) + dot : 'History';
   }
   function goToDay(key) {
     currentDayKey = key;
@@ -68,11 +75,24 @@
   function renderTradeInputs(day) {
     // 描画時点の保存値は打ち終わった値とみなし、高値/安値に確定反映する
     Store.commitTradeWatermark(day);
-    const value = day.trade.stock;
-    const input = $('#in-stock');
-    input.value = value === 0 ? '' : fmtNum(value);
-    setSign($('#sign-stock'), value < 0);
+    for (const field of ['stock', 'future']) {
+      const value = day.trade[field];
+      const input = $('#in-' + field);
+      input.value = value === 0 ? '' : fmtNum(value);
+      setSign($('#sign-' + field), value < 0);
+    }
+    renderTodayTotal(day);
     renderTradeMode(day);
+  }
+
+  // 今日の合計。判定も帯も出さない (ルールは体に染み付いたので画面に出す必要がない)。
+  // 未記録の日は控えめな字にして「まだ入れていない」が一目で分かるようにする
+  function renderTodayTotal(day) {
+    const total = day.trade.stock + day.trade.future;
+    const recorded = day.trade.stock !== 0 || day.trade.future !== 0;
+    const el = $('#today-total');
+    el.classList.toggle('empty', !recorded);
+    el.innerHTML = `<span class="v">${compact(total)}</span><span class="u">円</span>`;
   }
 
   // 高値/安値の確定は入力が止まってから行う。キー入力ごとに確定すると
@@ -123,7 +143,8 @@
       day.trade[field] = minus ? -magnitude : magnitude;
       Store.save();
       input.value = digits ? fmtNum(magnitude) : '';
-      renderTradeMode(day); // 記録した瞬間にモードを再判定
+      renderTodayTotal(day); // 記録した瞬間に合計を更新
+      renderTradeMode(day);
       scheduleWatermarkCommit(currentDayKey); // 高値/安値は入力が止まってから確定
     };
     input.addEventListener('input', apply);
@@ -133,6 +154,7 @@
     });
   }
   bindTrade('stock');
+  bindTrade('future');
 
   /* ---- Food ---- */
   function renderPFC(day) {
@@ -309,6 +331,20 @@
     else body.innerHTML = periodHTML(Store.yearInterval(offsets.yearly), yearTitle());
   }
 
+  const sumRow = (label, value, total) =>
+    `<div class="sum-row ${total ? 'total' : ''}"><span class="l">${label}</span><span class="v">${value}</span></div>`;
+
+  // 銘柄タブ (All / Stock / Future)。日ビューはカレンダー、週月年は集計の対象を切り替える。
+  // 描画のたびに作り直すので、クリックは #history-body に委譲して受ける
+  const INST_LABEL = { all: 'All', stock: 'Stock', future: 'Future' };
+  function instSegHTML() {
+    const tabs = Store.INSTRUMENTS.map((k) => {
+      const on = k === currentInst;
+      return `<button class="seg${on ? ' active' : ''}" data-inst="${k}" role="tab" aria-selected="${on}">${INST_LABEL[k]}</button>`;
+    }).join('');
+    return `<div class="segmented inner" role="tablist" aria-label="銘柄">${tabs}</div>`;
+  }
+
   const periodHead = (title) =>
     `<div class="period-head"><button class="chev" data-nav="-1" aria-label="前の期間">‹</button><h3>${title}</h3><button class="chev" data-nav="1" aria-label="次の期間">›</button></div>`;
 
@@ -325,29 +361,35 @@
     return `${Store.yearInterval(offsets.yearly).start.getFullYear()}年`;
   }
 
+  // History のトレード統計は英語表記 (日本語は Today 側に寄せている)
+  const yenEn = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + '¥' + fmtNum(v);
+  const yenOr = (v) => (v === null ? '—' : yenEn(v)); // 該当日なしは —
+
   /* ---- 週/月/年 共通サマリー (構成・順序は固定) ---- */
+  function tradeStatsHTML(keys) {
+    const trade = Store.tradeSummary(keys, currentInst);
+    const stats = Store.tradeStats(keys, currentInst);
+    // 日数の ( ) は閾値到達の内数 (株・先物は ±5万、合算は ±10万)
+    const days = (n, hits) => `${n} day${n === 1 ? '' : 's'} (${hits})`;
+    return sumRow('Total', yenEn(trade.total), true) + '<hr class="sep">' +
+      sumRow('Wins', days(stats.wins, stats.winHits)) +
+      sumRow('Losses', days(stats.losses, stats.lossHits)) +
+      sumRow('Avg win', yenOr(stats.avgWin)) + sumRow('Avg loss', yenOr(stats.avgLoss)) +
+      sumRow('Max loss', yenOr(stats.maxLoss)) + sumRow('Avg day', yenOr(stats.avgDay)) +
+      sumRow('Profit factor', stats.pf === null ? '—' : stats.pf.toFixed(2));
+  }
+
   function periodHTML(interval, title) {
     const keys = Store.keysIn(interval.start, interval.end);
-    const trade = Store.tradeSummary(keys);
-    const stats = Store.tradeStats(keys);
+    let html = periodHead(title) +
+      `<section class="card"><h2 class="card-title">Trade</h2>` +
+        instSegHTML() + tradeStatsHTML(keys) +
+      `</section>`;
+    if (TRIAL_TRADE_ONLY) return html;
+
     const rates = Store.foodRates(keys);
     const training = Store.trainingSummary(keys);
-    const sumRow = (label, value, total) =>
-      `<div class="sum-row ${total ? 'total' : ''}"><span class="l">${label}</span><span class="v">${value}</span></div>`;
-    // History のトレード統計は英語表記 (Today の帯・ルール名は母語即読を優先して日本語のまま)
-    const yenEn = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + '¥' + fmtNum(v);
-    const yenOr = (v) => (v === null ? '—' : yenEn(v)); // 該当日なしは —
-    // 日数の ( ) はルール到達の内数: Wins は勝ち逃げで終えた日 / Losses は本日終了に触れた日
-    const days = (n, ruled) => `${n} day${n === 1 ? '' : 's'} (${ruled})`;
-    return periodHead(title) +
-      `<section class="card"><h2 class="card-title">Trade</h2>` +
-        sumRow('Total', yenEn(trade.total), true) + '<hr class="sep">' +
-        sumRow('Wins', days(stats.wins, stats.profitStops)) +
-        sumRow('Losses', days(stats.losses, stats.lossStops)) +
-        sumRow('Avg win', yenOr(stats.avgWin)) + sumRow('Avg loss', yenOr(stats.avgLoss)) +
-        sumRow('Max loss', yenOr(stats.maxLoss)) + sumRow('Avg day', yenOr(stats.avgDay)) +
-        sumRow('Profit factor', stats.pf === null ? '—' : stats.pf.toFixed(2)) +
-      `</section>` +
+    return html +
       `<section class="card"><h2 class="card-title">Food</h2>` +
         (rates
           ? sumRow('Protein', pct(rates.p)) + sumRow('Fat', pct(rates.f)) + sumRow('Carb', pct(rates.c))
@@ -369,15 +411,17 @@
     cells += '<span></span>'.repeat(blanks);
     for (const key of keys) {
       const day = Store.state.days[key];
-      const total = day ? day.trade.stock : 0;
       const cls = ['cal-cell', key === todayK ? 'today' : '', key === selectedCalKey ? 'selected' : ''].join(' ');
+      // 取引した日は損益を出す。株と先物が相殺して合計 0 の日も「0」と出し、
+      // 取引しなかった日 (空欄) と区別できるようにする
+      const txt = Store.dayTraded(day, currentInst) ? compact(Store.dayValue(day, currentInst)) : '';
       cells += `<button class="${cls}" data-key="${key}">` +
         `<span class="cal-day">${Store.parseKey(key).getDate()}</span>` +
-        `<span class="cal-profit">${day && total !== 0 ? compact(total) : ''}</span>` +
-        `<span class="cal-dot${Store.isDayComplete(key) ? ' on' : ''}"></span></button>`;
+        `<span class="cal-profit">${txt}</span></button>`;
     }
+    // 日ビューは月次集計を出さない (月ビューと重複するため)。銘柄タブだけカレンダーの上に置く
     return periodHead(monthTitle(offsets.daily)) +
-      `<section class="card"><div class="cal-grid">${cells}</div></section>` +
+      `<section class="card">${instSegHTML()}<div class="cal-grid">${cells}</div></section>` +
       (selectedCalKey ? dayDetailHTML(selectedCalKey) : '');
   }
 
@@ -389,7 +433,11 @@
     if (!day) return html + '<section class="card"><p class="empty">記録なし</p></section>';
 
     html += `<section class="card"><h2 class="card-title">Trade</h2>` +
-      `<div class="sum-row total"><span class="l">Total</span><span class="v">${yen(day.trade.stock)}</span></div></section>`;
+      sumRow('Stock', yen(day.trade.stock)) +
+      sumRow('Future', yen(day.trade.future)) + '<hr class="sep">' +
+      sumRow('Total', yen(day.trade.stock + day.trade.future), true) +
+      `</section>`;
+    if (TRIAL_TRADE_ONLY) return html;
 
     const items = Object.entries(day.food)
       .map(([id, qty]) => ({ t: Store.template(id), qty }))
@@ -410,6 +458,12 @@
   }
 
   $('#history-body').addEventListener('click', (ev) => {
+    const instBtn = ev.target.closest('.seg[data-inst]');
+    if (instBtn) {
+      currentInst = instBtn.dataset.inst;
+      renderHistory();
+      return;
+    }
     const edit = ev.target.closest('[data-edit-day]');
     if (edit) {
       currentDayKey = edit.dataset.editDay;
@@ -449,7 +503,7 @@
     $('#set-f').value = s.fatTarget;
     $('#set-c').value = s.carbTarget;
     editingExtraId = null;
-    renderExtrasEditor();
+    if (!TRIAL_TRADE_ONLY) renderExtrasEditor();
     sheetSettings.hidden = false;
   });
 
@@ -574,6 +628,15 @@
   function render() {
     if (currentTab === 'today') renderToday();
     else renderHistory();
+  }
+
+  // 試運用中に隠す要素。要素自体は残しておき hidden を外すだけで戻せるようにする
+  if (TRIAL_TRADE_ONLY) {
+    for (const sel of ['#trade-mode', '#sep-rules', '#trade-rules', '#card-food', '#card-training',
+                       '#settings-pfc', '#extras-group']) {
+      const el = $(sel);
+      if (el) el.hidden = true;
+    }
   }
 
   // 日付が変わっていたら新しい日へ移る (0時自動生成に相当)。

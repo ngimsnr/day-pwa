@@ -31,6 +31,9 @@ body {
   padding-bottom: calc(64px + env(safe-area-inset-bottom));
 }
 
+/* display を持つ要素にも hidden を効かせる (帯・カードを隠す土台) */
+[hidden] { display: none !important; }
+
 button { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer; }
 input { font: inherit; color: inherit; }
 h1, h2, p, ul { margin: 0; }
@@ -96,6 +99,18 @@ ul { padding: 0; list-style: none; }
   font-variant-numeric: tabular-nums;
 }
 .rule-row.active { color: var(--text); font-weight: 600; }
+
+/* ---- 今日の合計 (帯のあった位置。判定はしない) ---- */
+.today-total {
+  display: flex; align-items: baseline; justify-content: center; gap: 2px;
+  padding: 18px 16px 22px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.today-total .v { font-size: 38px; font-weight: 600; line-height: 1; }
+.today-total .u { font-size: 17px; font-weight: 400; color: var(--text2); }
+/* 未記録の日は控えめに。「まだ入れていない」が一目で分かる */
+.today-total.empty .v, .today-total.empty .u { color: var(--text2); font-weight: 400; }
 
 .trade-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
 .trade-label { color: var(--text2); font-size: 15px; width: 56px; }
@@ -210,6 +225,12 @@ li:not(.off) .checkmark::after {
 }
 .seg { flex: 1; font-size: 13px; padding: 5px 0; border-radius: 7px; color: var(--text2); }
 .seg.active { background: var(--card); color: var(--text); font-weight: 600; }
+/* カード内に置く銘柄タブ (All / Stock / Future)。期間タブより一段控えめに */
+.segmented.inner {
+  margin-bottom: 10px;
+  background: color-mix(in srgb, var(--track) 70%, transparent);
+}
+.segmented.inner .seg { font-size: 12px; padding: 4px 0; }
 
 .period-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -233,8 +254,6 @@ li:not(.off) .checkmark::after {
   display: flex; flex-direction: column; align-items: center; gap: 1px;
   font-size: 12px;
 }
-.cal-dot { width: 4px; height: 4px; border-radius: 50%; background: transparent; margin-top: 1px; }
-.cal-dot.on { background: var(--text); }
 .cal-cell:active { background: var(--press); }
 .cal-cell.today { border: 1px solid var(--text); }
 .cal-cell.selected { background: var(--press); }

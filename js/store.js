@@ -36,7 +36,7 @@ const Store = (() => {
     ];
   }
 
-  const DATA_VERSION = 12;
+  const DATA_VERSION = 13;
 
   /* ---- トレードルール (閾値の変更はここを編集) ----
      上にあるほど強い制限。複数成立時は最初に成立したものを表示する。
@@ -126,6 +126,7 @@ const Store = (() => {
     if (s.version === 9) migrateV10(s);
     if (s.version === 10) migrateV11(s);
     if (s.version === 11) migrateV12(s);
+    if (s.version === 12) migrateV13(s);
     return s;
   }
 
@@ -284,6 +285,17 @@ const Store = (() => {
     s.version = 12;
   }
 
+  // v13: Trade を Stock / Future の2本立てにする (2026-11-28)。
+  // 既存の stock には一切手を付けない。過去日は先物の記録を持たないので
+  // (v10 の 2026-08-19 で削除済み・復元不能) future: 0 を補う。
+  // これにより 2026年7〜11月の合算 (stock + future) は従来の数字と完全に一致する。
+  function migrateV13(s) {
+    for (const day of Object.values(s.days)) {
+      if (typeof day.trade.future !== 'number') day.trade.future = 0;
+    }
+    s.version = 13;
+  }
+
   let state;
   try {
     state = migrate(JSON.parse(localStorage.getItem(KEY))) || defaultState();
@@ -351,7 +363,7 @@ const Store = (() => {
     let day = state.days[key];
     if (!day) {
       day = state.days[key] = {
-        trade: { stock: 0, hi: 0, lo: 0 },
+        trade: { stock: 0, future: 0, hi: 0, lo: 0 },
         food: {},
         training: { done: {} },
       };
@@ -415,52 +427,73 @@ const Store = (() => {
     return acc;
   }
 
-  function tradeSummary(keys) {
-    const acc = { total: 0 };
-    for (const key of keys) {
-      const day = state.days[key];
-      if (day) acc.total += day.trade.stock;
-    }
-    return acc;
+  /* ---- Trade の銘柄 (2026-12 から Stock / Future の2本立て) ----
+     合算 (all) は両方の合計。( ) の内数に使う閾値は銘柄ごとに持つ。
+     判定はその日の最終値に対して行う (日中の高値/安値は見ない) ---- */
+  const INSTRUMENTS = ['all', 'stock', 'future'];
+  const THRESHOLD = { all: 100000, stock: 50000, future: 50000 };
+
+  // 選択中の銘柄での、その日の損益
+  function dayValue(day, inst) {
+    if (!day) return 0;
+    if (inst === 'stock') return day.trade.stock;
+    if (inst === 'future') return day.trade.future;
+    return day.trade.stock + day.trade.future;
   }
 
-  // 期間内のトレード統計。損益 0 の日 (≒土日祝のノートレード日) は数えない。
-  // 勝ち逃げ・本日終了は tradeMode で日ごとに再判定して数える (閾値変更に自動追随)。
+  // その日に取引があったか。2本立てでは株と先物が相殺して合計 0 になる日があるため、
+  // 合計が 0 かどうかでは取引日を判定できない (どちらかが 0 でなければ取引日とみなす)
+  function dayTraded(day, inst) {
+    if (!day) return false;
+    if (inst === 'all') return day.trade.stock !== 0 || day.trade.future !== 0;
+    return day.trade[inst] !== 0;
+  }
+
+  function tradeSummary(keys, inst) {
+    let total = 0;
+    for (const key of keys) {
+      const day = state.days[key];
+      if (day) total += dayValue(day, inst);
+    }
+    return { total };
+  }
+
+  // 期間内のトレード統計。取引がなかった日 (株・先物ともに 0) は数えない。
+  // ( ) の内数は閾値に届いた日数: Wins は +閾値以上 / Losses は −閾値以下
+  // (株・先物は ±5万、合算は ±10万)。
+  // 相殺で合計 0 になった取引日は勝ちにも負けにも入れないが、Avg day の分母には入れる。
   // 勝ち/負けが 0 日のときの平均は null (UI 側で「—」表示)。
-  function tradeStats(keys) {
+  function tradeStats(keys, inst) {
+    const th = THRESHOLD[inst] || THRESHOLD.all;
     const s = {
       wins: 0, losses: 0, winSum: 0, lossSum: 0,
-      maxLoss: 0, profitStops: 0, lossStops: 0,
+      maxLoss: 0, winHits: 0, lossHits: 0, traded: 0,
     };
     for (const key of keys) {
       const day = state.days[key];
-      if (!day) continue;
-      const total = day.trade.stock;
-      if (total === 0) continue;
-      // ルール到達は「その群の中で」数える (勝ち日∩勝ち逃げ / 負け日∩本日終了)。
-      // +10万に触れてからマイナスへ転落した日はどちらにも入らない
-      const { rule } = tradeMode(day);
-      if (total > 0) {
-        s.wins++; s.winSum += total;
-        if (rule && rule.id === 'profit-stop') s.profitStops++;
-      } else {
-        s.losses++; s.lossSum += total;
-        if (total < s.maxLoss) s.maxLoss = total;
-        if (rule && rule.id === 'loss-stop') s.lossStops++;
+      if (!dayTraded(day, inst)) continue;
+      s.traded += 1;
+      const v = dayValue(day, inst);
+      if (v > 0) {
+        s.wins += 1; s.winSum += v;
+        if (v >= th) s.winHits += 1;
+      } else if (v < 0) {
+        s.losses += 1; s.lossSum += v;
+        if (v < s.maxLoss) s.maxLoss = v;
+        if (v <= -th) s.lossHits += 1;
       }
     }
-    const traded = s.wins + s.losses;
     return {
       wins: s.wins,
       losses: s.losses,
+      winHits: s.winHits,
+      lossHits: s.lossHits,
       avgWin: s.wins ? Math.round(s.winSum / s.wins) : null,
       avgLoss: s.losses ? Math.round(s.lossSum / s.losses) : null,
       maxLoss: s.losses ? s.maxLoss : null,
-      avgDay: traded ? Math.round((s.winSum + s.lossSum) / traded) : null,
+      avgDay: s.traded ? Math.round((s.winSum + s.lossSum) / s.traded) : null,
       // 総利益 ÷ 総損失。負け日ゼロは割れないので null (UI では —)
       pf: s.lossSum < 0 ? s.winSum / -s.lossSum : null,
-      profitStops: s.profitStops,
-      lossStops: s.lossStops,
     };
   }
 
@@ -567,6 +600,7 @@ const Store = (() => {
       }
       const tr = d.trade && typeof d.trade === 'object' ? d.trade : {};
       const stock = Math.round(num(tr.stock, -MONEY, MONEY));
+      const future = Math.round(num(tr.future, -MONEY, MONEY));
       const done = {};
       if (d.training && d.training.done && typeof d.training.done === 'object') {
         for (const [id, n] of Object.entries(d.training.done)) {
@@ -579,6 +613,7 @@ const Store = (() => {
         // 必ず lo <= min(0, stock) かつ hi >= max(0, stock) を満たすよう整合させる
         trade: {
           stock,
+          future,
           hi: Math.max(Math.round(numOr(tr.hi, -MONEY, MONEY, Math.max(0, stock))), stock, 0),
           lo: Math.min(Math.round(numOr(tr.lo, -MONEY, MONEY, Math.min(0, stock))), stock, 0),
         },
@@ -610,9 +645,10 @@ const Store = (() => {
   }
 
   function exportCSV() {
-    const rows = [['date', 'total']];
+    const rows = [['date', 'stock', 'future', 'total']];
     for (const key of Object.keys(state.days).sort()) {
-      rows.push([key, state.days[key].trade.stock]);
+      const t = state.days[key].trade;
+      rows.push([key, t.stock, t.future, t.stock + t.future]);
     }
     return rows.map((r) => r.join(',')).join('\n');
   }
@@ -624,6 +660,7 @@ const Store = (() => {
     weekInterval, monthInterval, yearInterval, isoWeek,
     ensureDay, scheduleFor, template, addTemplate, updateTemplate, deleteTemplate, recentTemplates,
     tradeMode, TRADE_RULES, commitTradeWatermark,
+    INSTRUMENTS, THRESHOLD, dayValue, dayTraded,
     pfcTotals, tradeSummary, tradeStats, foodRates, trainingSummary, isDayTrainingComplete, isDayComplete,
     exportJSON, importJSON, exportCSV,
   };
