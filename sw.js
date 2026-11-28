@@ -2,7 +2,7 @@
 
 /* オフライン対応: アプリ本体を全てキャッシュし、ネットワーク優先で配信する
    (オンラインなら常に最新、落ちているときだけキャッシュ)。デプロイ時は VERSION を上げる。 */
-const VERSION = 'day-v37';
+const VERSION = 'day-v38';
 const ASSETS = [
   './',
   './index.html',

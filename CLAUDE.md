@@ -1,7 +1,7 @@
 # day-pwa
 
 個人用 PWA「Day」。株 (Stock) と先物 (Future) の損益を毎日30秒で記録し、History / Analytics で振り返る。
-Food / Training は v14 (2026-11-28) で画面から外した。本人が入力した記録は保存データの中に残してある (読み書きはしない)。
+Food / Training は 2026-11-28 に廃止 (v14 で画面、v15 で記録データも削除)。保存データは損益だけ。
 
 - 公開先: https://ngimsnr.github.io/day-pwa/ (GitHub Pages, main ブランチ root)
 - 記録データはユーザー端末の localStorage のみ。サーバー送信なし
@@ -23,7 +23,7 @@ Food / Training は v14 (2026-11-28) で画面から外した。本人が入力�
 ## 構成
 
 - `index.html` — 画面骨組み (Today / History / Analytics / 設定)
-- `js/store.js` — データ層: 永続化・migrate・集計 (`DEFAULT_FOODS` / `defaultSchedules` は古いデータを移行するためだけに残している)
+- `js/store.js` — データ層: 永続化・migrate・集計
 - `js/app.js` — UI 層: 描画とイベント
 - `sw.js` — オフラインキャッシュ + 自動更新 (新 SW 有効化で自動リロード)
 - `test/store.test.js` — データ層のテスト (Node だけで動く)

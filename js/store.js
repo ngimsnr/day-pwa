@@ -1,59 +1,15 @@
 'use strict';
 
 /* データ層: localStorage への永続化・日次レコード生成・集計。UI には依存しない。
-   2026-11-28 (v14) から Trade 専用。食事・トレーニングは画面から外したが、
-   本人が入力した記録 (templates / settings / days[].food / days[].training) は
-   消さずに保存データの中に残している (読み書きはしない)。 */
+   2026-11-28 から Trade 専用。保存データは { version, days: { 'YYYY-MM-DD': { trade: { stock, future } } } } だけ。
+   食事・トレーニングの記録は本人の了承を得て v15 で削除した。 */
 const Store = (() => {
   const KEY = 'day-app-state-v1';
 
-  /* ---- 移行専用: 旧トレーニングメニュー。v2・v11 の移行が参照する (画面では使わない) ---- */
-  function defaultSchedules() {
-    const upper = () => [
-      { id: 'pushup', name: 'プッシュアップ', sets: 3, detail: '15回' },
-      { id: 'dbrow', name: 'ワンハンドダンベルロー', sets: 3, detail: '左右10回' },
-      { id: 'sideraise', name: 'サイドレイズ', sets: 3, detail: '15回' },
-    ];
-    const lower = () => [
-      { id: 'lunge', name: 'ダンベルバックランジ (5kg×2)', sets: 3, detail: '左右15回' },
-      { id: 'calfraise', name: 'カーフレイズ', sets: 3, detail: '15回' },
-      { id: 'plank', name: 'プランク', sets: 3, detail: '30秒' },
-    ];
-    // 土日: フットサルはどちらか1日、もう1日はウォーキング (anyOne = どれか1つ完了で達成)
-    const weekend = () => [
-      { id: 'futsal', name: 'フットサル', sets: 1, detail: '' },
-      { id: 'walk', name: 'ウォーキング', sets: 1, detail: '20分' },
-    ];
-    // 毎日やるもの。required = anyOne の対象外とし、曜日に関係なく常に必須
-    const daily = () => [
-      { id: 'pao', name: 'PAO', sets: 3, detail: '30秒', required: true },
-    ];
-    return [
-      { weekday: 1, label: 'Upper', anyOne: false, items: upper().concat(daily()) },
-      { weekday: 2, label: 'Lower', anyOne: false, items: lower().concat(daily()) },
-      { weekday: 3, label: null, anyOne: false, items: [{ id: 'walk', name: 'ウォーキング', sets: 1, detail: '20分' }].concat(daily()) },
-      { weekday: 4, label: 'Upper', anyOne: false, items: upper().concat(daily()) },
-      { weekday: 5, label: 'Lower', anyOne: false, items: lower().concat(daily()) },
-      { weekday: 6, label: null, anyOne: true, items: weekend().concat(daily()) },
-      { weekday: 7, label: null, anyOne: true, items: weekend().concat(daily()) },
-    ];
-  }
-
-  const DATA_VERSION = 14;
-
-  /* ---- 移行専用: 旧固定食材 (分量あたりの PFC)。v3〜v8 の移行が参照する (画面では使わない) ---- */
-  const DEFAULT_FOODS = [
-    // [名前, 分量, P, F, C]
-    ['キウイ', '1個', 0.9, 0.2, 11.5],
-    ['ゆで卵', '1個', 6.5, 5.2, 0.2],
-    ['鶏むね肉', '100g', 23, 2, 0],
-    ['さつまいも', '100g', 1.2, 0.2, 32],
-    ['納豆', '1個', 6.6, 4.2, 5.8],
-    ['プロテイン', '1杯', 21.8, 1.8, 3.6],
-  ];
+  const DATA_VERSION = 15;
 
   function defaultState() {
-    return { version: DATA_VERSION, settings: {}, templates: [], days: {} };
+    return { version: DATA_VERSION, days: {} };
   }
 
   /* ---- 既存端末データの移行 (v1 → v2 → v3)。記録は保ったまま新形式へ ---- */
@@ -69,131 +25,20 @@ const Store = (() => {
   }
 
   function migrate(s) {
-    if (!s) return s;
+    // 形が違うもの (days が無いなど) は触らずに返す。取り込みなら sanitizeState が弾く
+    if (!s || typeof s !== 'object' || !s.days || typeof s.days !== 'object') return s;
     if (s.version > DATA_VERSION) { recoverFromStaleCode(); return s; }
-    if (s.version === 1) migrateV2(s);
-    if (s.version === 2) migrateV3(s);
-    if (s.version === 3) migrateV4(s);
-    if (s.version === 4) migrateV5(s);
-    if (s.version === 5) migrateV6(s);
-    if (s.version === 6) migrateV7(s);
-    if (s.version === 7) migrateV8(s);
+    // v2〜v8 は食事・トレーニングだけの移行で、損益には触れていない。
+    // その記録は v15 で消すので、ここは版を進めるだけでよい
+    if (!(s.version >= 9)) s.version = 8;
     if (s.version === 8) migrateV9(s);
     if (s.version === 9) migrateV10(s);
-    if (s.version === 10) migrateV11(s);
-    if (s.version === 11) migrateV12(s);
+    // v11 (トレーニングメニュー) と v12 (食事の整理) も同じ理由で版を進めるだけ
+    if (s.version === 10 || s.version === 11) s.version = 12;
     if (s.version === 12) migrateV13(s);
     if (s.version === 13) migrateV14(s);
+    if (s.version === 14) migrateV15(s);
     return s;
-  }
-
-  function migrateV2(s) {
-    // 食材テンプレートに分量ラベルを追加
-    s.templates.forEach((t) => { if (t.unit == null) t.unit = ''; });
-
-    // 十割そば・鶏むね肉 を「ベースブレッド」(無ければ「パン」) の後ろに挿入
-    const defaults = s.templates.filter((t) => t.isDefault).sort((a, b) => a.sortOrder - b.sortOrder);
-    if (!defaults.some((t) => t.name === '十割そば')) {
-      let anchor = defaults.findIndex((t) => t.name === 'ベースブレッド');
-      if (anchor < 0) anchor = defaults.findIndex((t) => t.name === 'パン');
-      const at = anchor >= 0 ? anchor + 1 : defaults.length;
-      defaults.splice(at, 0,
-        { id: 'm-soba', name: '十割そば', unit: '1食', p: 7.5, f: 1.2, c: 43, isDefault: true, lastUsedAt: 0 },
-        { id: 'm-chicken', name: '鶏むね肉', unit: '100g', p: 23, f: 2, c: 0, isDefault: true, lastUsedAt: 0 });
-      defaults.forEach((t, i) => { t.sortOrder = i; });
-      s.templates = defaults.concat(s.templates.filter((t) => !t.isDefault));
-    }
-
-    // トレーニングは新メニューへ全面置き換え
-    s.schedules = defaultSchedules();
-
-    // 各日: 食事チェック true/false → 個数 (1/0)、トレーニング記録は新形式で作り直し
-    for (const key of Object.keys(s.days)) {
-      const day = s.days[key];
-      const food = {};
-      for (const [id, v] of Object.entries(day.food)) {
-        food[id] = typeof v === 'number' ? v : (v ? 1 : 0);
-      }
-      day.food = food;
-      day.training = { done: {} };
-    }
-
-    s.version = 2;
-  }
-
-  // 固定食材の分量と PFC を DEFAULT_FOODS の値に揃える (名前一致で更新)
-  function applyDefaultFoods(s) {
-    const byName = new Map(DEFAULT_FOODS.map(([name, unit, p, f, c]) => [name, { unit, p, f, c }]));
-    s.templates.forEach((t) => {
-      const v = t.isDefault && byName.get(t.name);
-      if (v) { t.unit = v.unit; t.p = v.p; t.f = v.f; t.c = v.c; }
-    });
-  }
-
-  function migrateV3(s) {
-    applyDefaultFoods(s);
-    s.version = 3;
-  }
-
-  // v4: 実測 PFC への更新 (2026-07-06)
-  function migrateV4(s) {
-    applyDefaultFoods(s);
-    s.version = 4;
-  }
-
-  // v5: キムチの C を実測値に修正
-  function migrateV5(s) {
-    applyDefaultFoods(s);
-    s.version = 5;
-  }
-
-  // v6: 豆腐の C を実測値に修正
-  function migrateV6(s) {
-    applyDefaultFoods(s);
-    s.version = 6;
-  }
-
-  // 固定食材リストの再編を適用する。
-  // リスト外になった旧固定食材は削除せず「追加食材」に降格し、過去の記録は保持する。
-  function reorganizeDefaultFoods(s, idPrefix) {
-    const names = new Set(DEFAULT_FOODS.map((f) => f[0]));
-    DEFAULT_FOODS.forEach(([name, unit, p, f, c], i) => {
-      const existing = s.templates.find((t) => t.name === name);
-      if (existing) {
-        Object.assign(existing, { unit, p, f, c, isDefault: true, sortOrder: i });
-      } else {
-        s.templates.push({
-          id: idPrefix + (i + 1), name, unit, p, f, c,
-          isDefault: true, sortOrder: i, lastUsedAt: 0,
-        });
-      }
-    });
-    s.templates.forEach((t) => {
-      if (t.isDefault && !names.has(t.name)) {
-        t.isDefault = false;
-        t.sortOrder = 1000 + t.sortOrder;
-      }
-    });
-    // 降格した食材の「未チェックのまま」の行は各日から掃除 (チェック済みの記録は残す)
-    const byId = new Map(s.templates.map((t) => [t.id, t]));
-    for (const day of Object.values(s.days)) {
-      for (const [id, qty] of Object.entries(day.food)) {
-        const t = byId.get(id);
-        if (qty === 0 && t && !t.isDefault) delete day.food[id];
-      }
-    }
-  }
-
-  // v7: 固定食材を9品に再編 (2026-07-11)。
-  function migrateV7(s) {
-    reorganizeDefaultFoods(s, 'v7-');
-    s.version = 7;
-  }
-
-  // v8: ヨーグルト・ブロッコリー・キムチを追加食材に降格し、固定食材を6品に (2026-07-31)。
-  function migrateV8(s) {
-    reorganizeDefaultFoods(s, 'v8-');
-    s.version = 8;
   }
 
   // v9: トレードの当日高値/安値ウォーターマークを追加 (2026-08-16)。
@@ -218,28 +63,6 @@ const Store = (() => {
       day.trade.lo = Math.min(0, total);
     }
     s.version = 10;
-  }
-
-  // v11: トレーニングに PAO (1日3回・各30秒) を追加 (2026-10-10)。
-  // メニュー定義を最新に入れ替える。done の記録は item の id ごとなのでそのまま残る
-  function migrateV11(s) {
-    s.schedules = defaultSchedules();
-    s.version = 11;
-  }
-
-  // v12: 固定食材の概念を廃止 (2026-11-23)。日によって食べるものが変わるため、
-  // 常時表示をやめて「その日に食べたものだけを積む」方式にする。
-  // 食材自体は登録済みリストとして全て残し、「＋ 追加」から選べる。
-  // 各日の未チェック (0) の行は、固定食材を自動投入していた名残なので掃除する
-  // (チェック済みの記録はそのまま残す)
-  function migrateV12(s) {
-    s.templates.forEach((t) => { delete t.isDefault; });
-    for (const day of Object.values(s.days)) {
-      for (const [id, qty] of Object.entries(day.food)) {
-        if (qty === 0) delete day.food[id];
-      }
-    }
-    s.version = 12;
   }
 
   // v13: Trade を Stock / Future の2本立てにする (2026-11-28)。
@@ -267,9 +90,30 @@ const Store = (() => {
     s.version = 14;
   }
 
+  // v15: 食事・トレーニングの記録を削除する (2026-11-28、本人の了承済み)。
+  // v14 では画面から外したあとも保存データに残していた。元には戻せない。
+  // 損益 (days[].trade) には触れない
+  function migrateV15(s) {
+    for (const day of Object.values(s.days)) {
+      delete day.food;
+      delete day.training;
+    }
+    delete s.templates;
+    delete s.settings;
+    delete s.schedules;
+    s.version = 15;
+  }
+
   let state;
   try {
-    state = migrate(JSON.parse(localStorage.getItem(KEY))) || defaultState();
+    const raw = JSON.parse(localStorage.getItem(KEY));
+    const from = raw && raw.version;
+    state = migrate(raw);
+    if (!state || !state.days) state = defaultState();
+    // 版が上がったらその場で保存し直す。次の入力まで待つと、移行で消した記録が
+    // 保存領域に残り続け、起動のたびに移行をやり直すことになる。
+    // (データがコードより新しいときは migrate が何も変えないので、ここで上書きはしない)
+    else if (from !== state.version) save();
   } catch (e) {
     state = defaultState();
   }
@@ -460,70 +304,29 @@ const Store = (() => {
   // 形が違うものを弾くだけでなく、各フィールドを期待する型・範囲に正規化し、
   // 想定外のキーは捨てる。これが XSS や表示崩れの入口にならないようにする。
   const MONEY = 1e9; // 損益の上限 (10億円)。これを超える値は壊れた入力とみなす
-  const str = (v, max) => (typeof v === 'string' ? v : '').slice(0, max);
   const num = (v, min, max) => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : 0;
-  };
-  // 範囲外・数値でないものは既定値に倒す (クリップして無理に生かさない)
-  const numOr = (v, min, max, dflt) => {
-    const n = Number(v);
-    return Number.isFinite(n) && n >= min && n <= max ? n : dflt;
   };
 
   function sanitizeState(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Unrecognized backup format');
     if (raw.version !== DATA_VERSION) throw new Error('Unrecognized backup format');
-    if (!Array.isArray(raw.templates) || !raw.days || typeof raw.days !== 'object') {
+    if (!raw.days || typeof raw.days !== 'object' || Array.isArray(raw.days)) {
       throw new Error('Unrecognized backup format');
     }
-
-    const templates = raw.templates.filter((t) => t && typeof t === 'object').slice(0, 500).map((t, i) => ({
-      id: str(t.id, 64) || 'imp-' + i,
-      name: str(t.name, 60),
-      unit: str(t.unit, 20),
-      p: num(t.p, 0, 10000), f: num(t.f, 0, 10000), c: num(t.c, 0, 10000),
-      sortOrder: num(t.sortOrder, 0, 1e6),
-      lastUsedAt: num(t.lastUsedAt, 0, 1e15),
-    })).filter((t) => t.name);
-
-    const ids = new Set(templates.map((t) => t.id));
     const days = {};
     for (const [key, d] of Object.entries(raw.days).slice(0, 20000)) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || !d || typeof d !== 'object') continue;
-      const food = {};
-      if (d.food && typeof d.food === 'object') {
-        for (const [id, qty] of Object.entries(d.food)) {
-          if (ids.has(id)) food[id] = Math.round(num(qty, 0, 9));
-        }
-      }
       const tr = d.trade && typeof d.trade === 'object' ? d.trade : {};
-      const stock = Math.round(num(tr.stock, -MONEY, MONEY));
-      const future = Math.round(num(tr.future, -MONEY, MONEY));
-      const done = {};
-      if (d.training && d.training.done && typeof d.training.done === 'object') {
-        for (const [id, n] of Object.entries(d.training.done)) {
-          done[str(id, 64)] = Math.round(num(n, 0, 99));
-        }
-      }
-      const day = { trade: { stock, future } };
-      // 食事・トレーニングは画面で使わない保管用の記録。中身がある日だけ残す
-      if (Object.keys(food).length) day.food = food;
-      if (Object.keys(done).length) day.training = { done };
-      days[key] = day;
+      days[key] = {
+        trade: {
+          stock: Math.round(num(tr.stock, -MONEY, MONEY)),
+          future: Math.round(num(tr.future, -MONEY, MONEY)),
+        },
+      };
     }
-
-    const st = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
-    return {
-      version: DATA_VERSION,
-      settings: {
-        proteinTarget: numOr(st.proteinTarget, 1, 1000, 100),
-        fatTarget: numOr(st.fatTarget, 1, 1000, 60),
-        carbTarget: numOr(st.carbTarget, 1, 1000, 250),
-      },
-      templates,
-      days,
-    };
+    return { version: DATA_VERSION, days };
   }
 
   function importJSON(text) {

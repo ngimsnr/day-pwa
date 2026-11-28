@@ -20,6 +20,9 @@
   const offsets = { daily: 0, weekly: 0, monthly: 0, yearly: 0 };
   let selectedCalKey = null;
 
+  // 年のグラフ (月ごとの棒) に引く、月の目安の線
+  const MONTHLY_GOAL = 1000000;
+
   /* ---- 書式 ---- */
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -240,8 +243,9 @@
         vals.push(any ? sum : null);
         keys.push(`${y}-${String(m + 1).padStart(2, '0')}`);
       }
-      // 月は数字 (頭文字だと J・M・A が重なる)。閾値は1日あたりの規則なので、月の合計には引かない
-      return { vals, keys, labels: keys.map((_, m) => String(m + 1)), th: 0 };
+      // 月は数字 (頭文字だと J・M・A が重なる)。1日あたりの閾値 (±50K/±100K) は月の合計には引かず、
+      // 代わりに月の目安として +100万円 に点線を引く (2026-11-28 本人の指定)
+      return { vals, keys, labels: keys.map((_, m) => String(m + 1)), th: 0, goal: MONTHLY_GOAL };
     }
     let keys = Store.keysIn(iv.start, iv.end);
     // 週は平日の5本だけ (土日は取引がないので枠もいらない)
@@ -278,7 +282,8 @@
   function barSVG(b, width, H) {
     const nums = b.vals.filter((v) => v !== null);
     const padL = 44, padR = 4, padT = 6, padB = 18;
-    let max = Math.max(0, b.th, ...nums);
+    // 月の目安の線も必ず入る範囲にとる (届いていない月でも、線までの距離が見える)
+    let max = Math.max(0, b.th, b.goal || 0, ...nums);
     const min = Math.min(0, -b.th, ...nums);
     if (max === min) max = min + 1;
     const iw = width - padL - padR, ih = H - padT - padB, slot = iw / b.vals.length;
@@ -297,7 +302,9 @@
       line(b.th, 'bar-th'); line(-b.th, 'bar-th');
       label(b.th); label(-b.th);
     } else {
-      if (max > 0 && y(0) - y(max) > 14) label(max);
+      if (b.goal) { line(b.goal, 'bar-th'); label(b.goal); }
+      // 目盛りは目安の線より上に棒が伸びたときだけ足す (線と重なるなら省く)
+      if (max > (b.goal || 0) && y(b.goal || 0) - y(max) > 14) label(max);
       if (min < 0 && y(min) - y(0) > 14) label(min);
     }
     b.vals.forEach((v, i) => {
@@ -669,7 +676,10 @@
     // (iOS はホームに戻ってもページが生き続けるため、これがないと更新に気づけない)
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
-        navigator.serviceWorker.getRegistration().then((r) => { if (r) r.update(); });
+        // 再読み込みの最中などは更新確認が失敗することがある。次に戻ってきたときにまた確認するので握りつぶす
+        navigator.serviceWorker.getRegistration()
+          .then((r) => (r ? r.update() : null))
+          .catch(() => {});
       }
     });
   }
