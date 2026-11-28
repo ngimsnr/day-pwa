@@ -345,14 +345,6 @@ const Store = (() => {
     const y = new Date().getFullYear() + offset;
     return { start: new Date(y, 0, 1), end: new Date(y + 1, 0, 1) };
   }
-  // ISO 週番号
-  function isoWeek(d) {
-    const t = new Date(d);
-    t.setHours(0, 0, 0, 0);
-    t.setDate(t.getDate() + 4 - mondayWeekday(t));
-    const jan1 = new Date(t.getFullYear(), 0, 1);
-    return Math.ceil(((t - jan1) / 86400000 + 1) / 7);
-  }
 
   /* ---- 日次レコード ---- */
 
@@ -494,7 +486,39 @@ const Store = (() => {
       avgDay: s.traded ? Math.round((s.winSum + s.lossSum) / s.traded) : null,
       // 総利益 ÷ 総損失。負け日ゼロは割れないので null (UI では —)
       pf: s.lossSum < 0 ? s.winSum / -s.lossSum : null,
+      // 勝ち日率 = 勝ち日 ÷ (勝ち日 + 負け日)。損益 0 の日は分母に入れない
+      // (Avg day とは分母が違う: あちらは取引した日すべて)。
+      // 単独で追うと損切りを遅らせる動機になるため、Analytics で平均利益・平均損失・PF と並べてだけ出す
+      winRate: (s.wins + s.losses) ? s.wins / (s.wins + s.losses) : null,
     };
+  }
+
+  // 最初に取引した日 (Analytics の All の起点)。記録がなければ null
+  function firstTradeKey() {
+    const keys = Object.keys(state.days)
+      .filter((k) => dayTraded(state.days[k], 'all'))
+      .sort();
+    return keys.length ? keys[0] : null;
+  }
+
+  // 累積損益とドローダウン。期間の初日を 0 として取引日ごとの損益を積み上げ、
+  // その時点までの最高値からの下げ幅を測る。
+  // series[0] は起点 (期間の初日・0円)、以降は取引日ごとに1点。
+  // dd.from / dd.to は series の添字 (最高値の点 → 谷の点)
+  function drawdown(keys, inst) {
+    const series = [{ key: keys[0], cum: 0 }];
+    let cum = 0, peak = 0, peakIdx = 0, peakKey = keys[0];
+    let dd = { amount: 0, from: 0, to: 0, fromKey: null, toKey: null };
+    for (const key of keys) {
+      const day = state.days[key];
+      if (!dayTraded(day, inst)) continue;
+      cum += dayValue(day, inst);
+      const i = series.length;
+      series.push({ key, cum });
+      if (cum > peak) { peak = cum; peakIdx = i; peakKey = key; }
+      if (peak - cum > dd.amount) dd = { amount: peak - cum, from: peakIdx, to: i, fromKey: peakKey, toKey: key };
+    }
+    return { series, total: cum, peak, peakKey, current: peak - cum, dd };
   }
 
   // 記録がある日の日次達成率の平均。1日もなければ null。
@@ -573,10 +597,10 @@ const Store = (() => {
   };
 
   function sanitizeState(raw) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('形式が違います');
-    if (raw.version !== DATA_VERSION) throw new Error('形式が違います');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Unrecognized backup format');
+    if (raw.version !== DATA_VERSION) throw new Error('Unrecognized backup format');
     if (!Array.isArray(raw.templates) || !raw.days || typeof raw.days !== 'object') {
-      throw new Error('形式が違います');
+      throw new Error('Unrecognized backup format');
     }
 
     const templates = raw.templates.filter((t) => t && typeof t === 'object').slice(0, 500).map((t, i) => ({
@@ -638,7 +662,7 @@ const Store = (() => {
 
   function importJSON(text) {
     if (typeof text !== 'string' || text.length > 20 * 1024 * 1024) {
-      throw new Error('形式が違います');
+      throw new Error('Unrecognized backup format');
     }
     state = sanitizeState(migrate(JSON.parse(text)));
     save();
@@ -657,10 +681,10 @@ const Store = (() => {
     get state() { return state; },
     save,
     dateKey, parseKey, todayKey, mondayWeekday, addDays, keysIn,
-    weekInterval, monthInterval, yearInterval, isoWeek,
+    weekInterval, monthInterval, yearInterval,
     ensureDay, scheduleFor, template, addTemplate, updateTemplate, deleteTemplate, recentTemplates,
     tradeMode, TRADE_RULES, commitTradeWatermark,
-    INSTRUMENTS, THRESHOLD, dayValue, dayTraded,
+    INSTRUMENTS, THRESHOLD, dayValue, dayTraded, firstTradeKey, drawdown,
     pfcTotals, tradeSummary, tradeStats, foodRates, trainingSummary, isDayTrainingComplete, isDayComplete,
     exportJSON, importJSON, exportCSV,
   };

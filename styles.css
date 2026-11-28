@@ -6,6 +6,7 @@
   --border: rgba(0, 0, 0, 0.12);
   --track: rgba(0, 0, 0, 0.10);
   --press: rgba(0, 0, 0, 0.05);
+  --band: rgba(0, 0, 0, 0.06);
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -16,6 +17,7 @@
     --border: rgba(255, 255, 255, 0.16);
     --track: rgba(255, 255, 255, 0.18);
     --press: rgba(255, 255, 255, 0.08);
+    --band: rgba(255, 255, 255, 0.09);
   }
 }
 
@@ -108,14 +110,15 @@ ul { padding: 0; list-style: none; }
   letter-spacing: -0.02em;
 }
 .today-total .v { font-size: 38px; font-weight: 600; line-height: 1; }
-.today-total .u { font-size: 17px; font-weight: 400; color: var(--text2); }
 /* 未記録の日は控えめに。「まだ入れていない」が一目で分かる */
-.today-total.empty .v, .today-total.empty .u { color: var(--text2); font-weight: 400; }
+.today-total.empty .v { color: var(--text2); font-weight: 400; }
 
-.trade-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+/* 行全体が label。行のどこを押しても入力欄に入る */
+.trade-row { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 0; cursor: text; }
+.trade-row:active { background: var(--press); }
 .trade-label { color: var(--text2); font-size: 15px; width: 56px; }
 .sign-btn {
-  width: 30px; height: 30px; border-radius: 8px;
+  width: 34px; height: 34px; border-radius: 8px;
   border: 0.5px solid var(--border); color: var(--text2);
   font-size: 17px; line-height: 1; flex-shrink: 0;
   font-variant-numeric: tabular-nums;
@@ -128,7 +131,6 @@ ul { padding: 0; list-style: none; }
   border-bottom: 0.5px solid var(--border); padding: 6px 2px;
 }
 .trade-input:focus { border-bottom-color: var(--text); }
-.unit { color: var(--text2); font-size: 13px; }
 
 /* ---- food ---- */
 .pfc-row { display: flex; gap: 14px; margin-bottom: 12px; }
@@ -252,10 +254,12 @@ li:not(.off) .checkmark::after {
 }
 .period-head h3 { margin: 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .chev { padding: 4px 10px; color: var(--text); font-size: 17px; }
+.chev:disabled { opacity: 0.25; }
 
-.sum-row { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; padding: 6px 0; }
+.sum-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 14px; padding: 6px 0; }
 .sum-row .l { color: var(--text2); }
-.sum-row .v { font-variant-numeric: tabular-nums; }
+.sum-row .v { font-variant-numeric: tabular-nums; text-align: right; }
+.sum-row .sub { display: block; font-size: 11px; color: var(--text2); margin-top: 1px; }
 .sum-row.total { font-size: 15px; }
 .sum-row.total .l { color: var(--text); font-weight: 600; }
 .sum-row.total .v { font-weight: 600; }
@@ -279,6 +283,29 @@ li:not(.off) .checkmark::after {
 .cal-day { font-variant-numeric: tabular-nums; }
 
 #day-detail { scroll-margin-top: 56px; }
+
+/* ---- グラフ (History の棒 / Analytics の折れ線) ----
+   正負は色ではなく 0 の線から上か下かで表す。点線は ( ) の閾値 */
+.chart { display: block; }
+.ch-label { fill: var(--text2); font-size: 10px; font-variant-numeric: tabular-nums; }
+.bar { fill: var(--text); }
+.bar-zero { stroke: var(--text2); stroke-width: 1; }
+.bar-th { stroke: var(--text2); stroke-width: 1; stroke-dasharray: 2 3; opacity: 0.6; }
+.ch-line { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.ch-zero { stroke: var(--text2); stroke-width: 1; stroke-dasharray: 2 3; }
+.ch-band { fill: var(--band); }
+.ch-dot { fill: var(--text); }
+.ch-x {
+  display: flex; justify-content: space-between;
+  font-size: 10px; color: var(--text2); font-variant-numeric: tabular-nums;
+  padding: 4px 0 0 44px;
+}
+.ch-legend { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text2); margin-top: 10px; }
+.ch-legend i { width: 12px; height: 10px; border-radius: 2px; background: var(--band); border: 0.5px solid var(--border); }
+.pl-total {
+  font-size: 28px; font-weight: 600; letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums; margin: -2px 0 12px;
+}
 .detail-food li { display: flex; align-items: center; gap: 8px; font-size: 14px; padding: 4px 0; }
 .detail-food .mark { font-size: 12px; width: 16px; text-align: center; }
 .detail-food li.off { color: var(--text2); }

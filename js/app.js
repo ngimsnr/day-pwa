@@ -3,7 +3,12 @@
 /* UI 層: 描画とイベント。データの規則は Store に任せる。 */
 (() => {
   const $ = (sel) => document.querySelector(sel);
-  const WEEKDAY_JA = ['月', '火', '水', '木', '金', '土', '日'];
+  // 表示はすべて英語 (2026-11-28 に統一)
+  const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const WD_LETTER = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const MONTH = ['January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'];
 
   /* 2026-12 からの試運用: Trade だけを表示する (2026-11-28)。
      Food / Training はデータもコードも残したまま、画面だけ隠している。
@@ -14,20 +19,36 @@
   let currentTab = 'today';
   let currentDayKey = Store.todayKey();
   let historyScope = 'weekly'; // 週が最重要画面
-  let currentInst = 'all'; // History の銘柄 (all / stock / future)
+  let currentInst = 'all'; // 銘柄 (all / stock / future)。History と Analytics で共通
+  let analyticsRange = 'm3'; // Analytics の期間 (m1 / m3 / all)
   const offsets = { daily: 0, weekly: 0, monthly: 0, yearly: 0 };
   let selectedCalKey = null;
 
   /* ---- 書式 ---- */
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const fmtNum = (n) => Math.abs(n).toLocaleString('ja-JP');
-  const yen = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + fmtNum(n) + '円';
-  const compact = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + fmtNum(n);
+  // 金額は「+¥12,300」。マイナスは U+2212 (ハイフンより幅が揃う)
+  const fmtNum = (n) => Math.abs(n).toLocaleString('en-US');
+  const sign = (n) => (n > 0 ? '+' : n < 0 ? '−' : '');
+  const yen = (n) => sign(n) + '¥' + fmtNum(n);
+  const yenOr = (v) => (v === null ? '—' : yen(v)); // 該当日なしは —
+  const compact = (n) => sign(n) + fmtNum(n); // カレンダーのセル (狭いので通貨記号なし)
   const pct = (x) => Math.round(x * 100) + '%';
+  // 「Nov 27」
+  const md = (key) => {
+    const d = Store.parseKey(key);
+    return `${MON[d.getMonth()]} ${d.getDate()}`;
+  };
+  // 「Sat, Nov 28」
   const titleFor = (key) => {
     const d = Store.parseKey(key);
-    return `${d.getMonth() + 1}月${d.getDate()}日(${WEEKDAY_JA[Store.mondayWeekday(d) - 1]})`;
+    return `${WD[Store.mondayWeekday(d) - 1]}, ${MON[d.getMonth()]} ${d.getDate()}`;
+  };
+  // グラフ縦軸の目盛り。千円単位 (K)、100万円以上は M
+  const kfmt = (v) => {
+    if (v === 0) return '0';
+    const a = Math.abs(v);
+    return sign(v) + (a >= 1e6 ? (a / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : Math.round(a / 1000) + 'K');
   };
   // 「3セット × 15回」/ 1セット物は「20分」だけ。
   // schedules は importJSON で任意の値を入れられるため、HTML に出す前にエスケープする
@@ -57,8 +78,9 @@
     $('#btn-today-back').hidden = !onToday || currentDayKey === Store.todayKey();
     // 達成した日は日付の横に点が灯る
     const dot = !TRIAL_TRADE_ONLY && Store.isDayComplete(currentDayKey)
-      ? '<span class="day-dot" role="img" aria-label="達成"></span>' : '';
-    $('#topbar-title').innerHTML = onToday ? esc(titleFor(currentDayKey)) + dot : 'History';
+      ? '<span class="day-dot" role="img" aria-label="Done"></span>' : '';
+    $('#topbar-title').innerHTML = onToday ? esc(titleFor(currentDayKey)) + dot
+      : currentTab === 'history' ? 'History' : 'Analytics';
   }
   function goToDay(key) {
     currentDayKey = key;
@@ -93,7 +115,7 @@
     const recorded = day.trade.stock !== 0 || day.trade.future !== 0;
     const el = $('#today-total');
     el.classList.toggle('empty', !recorded);
-    el.innerHTML = `<span class="v">${compact(total)}</span><span class="u">円</span>`;
+    el.innerHTML = `<span class="v">${yen(total)}</span>`;
   }
 
   // 高値/安値の確定は入力が止まってから行う。キー入力ごとに確定すると
@@ -319,131 +341,223 @@
     renderToday();
   }
 
-  /* ================= History ================= */
+  /* ================= 画面下の操作ドック ================= */
 
-  function renderHistory() {
-    updateTopbar();
-    const body = $('#history-body');
-    let title;
-    if (historyScope === 'daily') {
-      title = monthTitle(offsets.daily);
-      body.innerHTML = dailyHTML();
-    } else if (historyScope === 'weekly') {
-      title = weekTitle();
-      body.innerHTML = periodHTML(Store.weekInterval(offsets.weekly));
-    } else if (historyScope === 'monthly') {
-      title = monthTitle(offsets.monthly);
-      body.innerHTML = periodHTML(Store.monthInterval(offsets.monthly));
-    } else {
-      title = yearTitle();
-      body.innerHTML = periodHTML(Store.yearInterval(offsets.yearly));
-    }
-    // 期間の前後・期間・銘柄は画面下のドックに出す (本文には操作を置かない)
-    setDockCtrl(
-      `<div class="navtitle">` +
-        `<button class="chev" data-nav="-1" aria-label="前の期間">‹</button>` +
-        `<h3>${esc(title)}</h3>` +
-        `<button class="chev" data-nav="1" aria-label="次の期間">›</button>` +
-      `</div>` +
-      scopeSegHTML() + instSegHTML());
-  }
-
-  // ドックは画面によって高さが変わる (Today はタブバーだけ / History は操作系3段)。
+  // ドックは画面によって高さが変わる (Today はタブバーだけ / History は3段 / Analytics は2段)。
   // 同じ高さの余白を本文の下に作り、最後の行がドックに隠れないようにする
   function setDockCtrl(html) {
     $('#dock-ctrl').innerHTML = html;
     document.body.style.paddingBottom = ($('#dock').offsetHeight + 8) + 'px';
   }
   window.addEventListener('resize', () => {
-    document.body.style.paddingBottom = ($('#dock').offsetHeight + 8) + 'px';
+    if (currentTab === 'today') document.body.style.paddingBottom = ($('#dock').offsetHeight + 8) + 'px';
+    else render(); // グラフの幅と高さを画面に合わせて描き直す
   });
 
-  const sumRow = (label, value, total) =>
-    `<div class="sum-row ${total ? 'total' : ''}"><span class="l">${label}</span><span class="v">${value}</span></div>`;
+  const sumRow = (label, value, total, sub) =>
+    `<div class="sum-row${total ? ' total' : ''}"><span class="l">${label}</span>` +
+    `<span class="v">${value}${sub ? `<span class="sub">${sub}</span>` : ''}</span></div>`;
 
-  // ドックのタブ2本。どちらも「何を見るか」を決める対等な操作なので、
-  // 大きさ・地の色を揃えてある (入れ子ではないため差をつける理由がない)。
-  // 描画のたびに作り直すので、クリックは #dock-ctrl に委譲して受ける
-  const SCOPE_LABEL = { daily: '日', weekly: '週', monthly: '月', yearly: '年' };
+  // ドックのタブ。期間と銘柄はどちらも「何を見るか」を決める対等な操作なので、
+  // 大きさ・地の色を揃えてある。描画のたびに作り直すので、クリックは #dock-ctrl に委譲して受ける
+  const SCOPE_LABEL = { daily: 'Day', weekly: 'Week', monthly: 'Month', yearly: 'Year' };
+  const RANGE_LABEL = { m1: '1M', m3: '3M', all: 'All' };
   const INST_LABEL = { all: 'All', stock: 'Stock', future: 'Future' };
-
-  const segHTML = (label, items, current, attr) =>
+  const segHTML = (label, items, labels, current, attr) =>
     `<div class="segmented" role="tablist" aria-label="${label}">` +
     items.map((k) => {
       const on = k === current;
-      return `<button class="seg${on ? ' active' : ''}" data-${attr}="${k}" role="tab" aria-selected="${on}">` +
-        (attr === 'scope' ? SCOPE_LABEL[k] : INST_LABEL[k]) + `</button>`;
+      return `<button class="seg${on ? ' active' : ''}" data-${attr}="${k}" role="tab" aria-selected="${on}">${labels[k]}</button>`;
     }).join('') + `</div>`;
+  const instSegHTML = () => segHTML('Instrument', Store.INSTRUMENTS, INST_LABEL, currentInst, 'inst');
 
-  function scopeSegHTML() {
-    return segHTML('期間', ['daily', 'weekly', 'monthly', 'yearly'], historyScope, 'scope');
+  $('#dock-ctrl').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-scope],[data-inst],[data-range],[data-nav]');
+    if (!b || b.disabled) return;
+    if (b.dataset.scope) historyScope = b.dataset.scope;
+    else if (b.dataset.inst) currentInst = b.dataset.inst;
+    else if (b.dataset.range) analyticsRange = b.dataset.range;
+    else {
+      offsets[historyScope] += Number(b.dataset.nav);
+      if (historyScope === 'daily') selectedCalKey = null;
+    }
+    render();
+  });
+
+  /* ================= History ================= */
+
+  // 日 (カレンダー) と月は暦の月、週は月曜始まり、年は暦年で区切る
+  function scopeInterval(scope, offset) {
+    if (scope === 'weekly') return Store.weekInterval(offset);
+    if (scope === 'yearly') return Store.yearInterval(offset);
+    return Store.monthInterval(offset);
   }
-  function instSegHTML() {
-    return segHTML('銘柄', Store.INSTRUMENTS, currentInst, 'inst');
+  // 「Nov 23 – 29」(月をまたぐ週は「Nov 30 – Dec 6」) / 「November 2026」/ 「2026」
+  function periodTitle(scope, iv) {
+    const s = iv.start;
+    if (scope === 'weekly') {
+      const e = Store.addDays(iv.end, -1);
+      const endMonth = s.getMonth() === e.getMonth() ? '' : MON[e.getMonth()] + ' ';
+      return `${MON[s.getMonth()]} ${s.getDate()} – ${endMonth}${e.getDate()}`;
+    }
+    if (scope === 'yearly') return String(s.getFullYear());
+    return `${MONTH[s.getMonth()]} ${s.getFullYear()}`;
   }
 
-  function weekTitle() {
-    const { start, end } = Store.weekInterval(offsets.weekly);
-    const last = Store.addDays(end, -1);
-    return `Week${Store.isoWeek(start)}　${start.getMonth() + 1}/${start.getDate()}〜${last.getMonth() + 1}/${last.getDate()}`;
-  }
-  function monthTitle(offset) {
-    const { start } = Store.monthInterval(offset);
-    return `${start.getFullYear()}年${start.getMonth() + 1}月`;
-  }
-  function yearTitle() {
-    return `${Store.yearInterval(offsets.yearly).start.getFullYear()}年`;
+  function renderHistory() {
+    updateTopbar();
+    const iv = scopeInterval(historyScope, offsets[historyScope]);
+    const daily = historyScope === 'daily';
+    // 日はカレンダーだけ (日ごとの表そのものなので、棒グラフも月次集計も出さない)。
+    // 週・月・年はグラフと集計を別のカードにする
+    $('#history-body').innerHTML = daily
+      ? calendarHTML(iv)
+      : `<section class="card"><div id="bars"></div></section>` +
+        `<section class="card" id="stats-card">${tradeStatsHTML(Store.keysIn(iv.start, iv.end))}</section>` +
+        foodTrainingHTML(iv);
+    // 次の期間が今日より先なら › を押せなくする (Today の日付送りと同じ扱い)
+    const next = scopeInterval(historyScope, offsets[historyScope] + 1);
+    setDockCtrl(
+      `<div class="navtitle">` +
+        `<button class="chev" data-nav="-1" aria-label="Previous period">‹</button>` +
+        `<h3>${esc(periodTitle(historyScope, iv))}</h3>` +
+        `<button class="chev" data-nav="1" aria-label="Next period"${next.start > new Date() ? ' disabled' : ''}>›</button>` +
+      `</div>` +
+      segHTML('Period', ['daily', 'weekly', 'monthly', 'yearly'], SCOPE_LABEL, historyScope, 'scope') +
+      instSegHTML());
+    if (!daily) drawBars(iv);
   }
 
-  // History のトレード統計は英語表記 (日本語は Today 側に寄せている)
-  const yenEn = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + '¥' + fmtNum(v);
-  const yenOr = (v) => (v === null ? '—' : yenEn(v)); // 該当日なしは —
-
-  /* ---- 週/月/年 共通サマリー (構成・順序は固定) ---- */
+  /* ---- 集計 (構成・順序は固定) ----
+     ( ) は閾値に届いた日数 (株・先物は ±50K、合算は ±100K)。
+     勝率と最大利益日は載せない (勝率は損切りを遅らせる動機に、最大利益日は欲を育てる方向に働くため) */
   function tradeStatsHTML(keys) {
-    const trade = Store.tradeSummary(keys, currentInst);
-    const stats = Store.tradeStats(keys, currentInst);
-    // 日数の ( ) は閾値到達の内数 (株・先物は ±5万、合算は ±10万)
-    const days = (n, hits) => `${n} day${n === 1 ? '' : 's'} (${hits})`;
-    return sumRow('Total', yenEn(trade.total), true) + '<hr class="sep">' +
-      sumRow('Wins', days(stats.wins, stats.winHits)) +
-      sumRow('Losses', days(stats.losses, stats.lossHits)) +
-      sumRow('Avg win', yenOr(stats.avgWin)) + sumRow('Avg loss', yenOr(stats.avgLoss)) +
-      sumRow('Max loss', yenOr(stats.maxLoss)) + sumRow('Avg day', yenOr(stats.avgDay)) +
-      sumRow('Profit factor', stats.pf === null ? '—' : stats.pf.toFixed(2));
+    const total = Store.tradeSummary(keys, currentInst).total;
+    const s = Store.tradeStats(keys, currentInst);
+    return sumRow('Total', yen(total), true) + '<hr class="sep">' +
+      sumRow('Wins', `${s.wins} (${s.winHits})`) +
+      sumRow('Losses', `${s.losses} (${s.lossHits})`) +
+      sumRow('Avg win', yenOr(s.avgWin)) +
+      sumRow('Avg loss', yenOr(s.avgLoss)) +
+      sumRow('Max loss', yenOr(s.maxLoss)) +
+      sumRow('Avg P&amp;L', yenOr(s.avgDay)) +
+      sumRow('Profit factor', s.pf === null ? '—' : s.pf.toFixed(2));
   }
 
-  function periodHTML(interval) {
-    const keys = Store.keysIn(interval.start, interval.end);
-    let html =
-      `<section class="card"><h2 class="card-title">Trade</h2>` +
-        tradeStatsHTML(keys) +
-      `</section>`;
-    if (TRIAL_TRADE_ONLY) return html;
-
+  // 試運用中 (TRIAL_TRADE_ONLY) は出さない。戻したときのために残している
+  function foodTrainingHTML(iv) {
+    if (TRIAL_TRADE_ONLY) return '';
+    const keys = Store.keysIn(iv.start, iv.end);
     const rates = Store.foodRates(keys);
     const training = Store.trainingSummary(keys);
-    return html +
-      `<section class="card"><h2 class="card-title">Food</h2>` +
+    return `<section class="card"><h2 class="card-title">Food</h2>` +
         (rates
           ? sumRow('Protein', pct(rates.p)) + sumRow('Fat', pct(rates.f)) + sumRow('Carb', pct(rates.c))
-          : '<p class="empty">記録なし</p>') +
+          : '<p class="empty">No records</p>') +
       `</section>` +
       `<section class="card"><h2 class="card-title">Training</h2>` +
         sumRow('Completed', `${training.completed} / ${training.scheduled} day${training.scheduled === 1 ? '' : 's'}`) +
       `</section>`;
   }
 
-  /* ---- 日 (カレンダー) ---- */
-  function dailyHTML() {
-    const { start, end } = Store.monthInterval(offsets.daily);
-    const keys = Store.keysIn(start, end);
-    const todayK = Store.todayKey();
-    const blanks = Store.mondayWeekday(start) - 1;
+  /* ---- 棒グラフ ---- */
 
-    let cells = WEEKDAY_JA.map((w) => `<span class="cal-wd">${w}</span>`).join('');
-    cells += '<span></span>'.repeat(blanks);
-    for (const key of keys) {
+  // 棒の元データ。週は平日の5本、月は1日1本 (取引のない日は空き)、年は1か月1本 (月の合計)
+  function barData(iv) {
+    if (historyScope === 'yearly') {
+      const y = iv.start.getFullYear();
+      const vals = [];
+      for (let m = 0; m < 12; m++) {
+        let sum = 0, any = false;
+        for (const key of Store.keysIn(new Date(y, m, 1), new Date(y, m + 1, 1))) {
+          const day = Store.state.days[key];
+          if (Store.dayTraded(day, currentInst)) { any = true; sum += Store.dayValue(day, currentInst); }
+        }
+        vals.push(any ? sum : null);
+      }
+      // 月は数字 (頭文字だと J・M・A が重なる)。閾値は1日あたりの規則なので、月の合計には引かない
+      return { vals, labels: vals.map((_, m) => String(m + 1)), th: 0 };
+    }
+    let keys = Store.keysIn(iv.start, iv.end);
+    // 週は平日の5本だけ (土日は取引がないので枠もいらない)
+    if (historyScope === 'weekly') keys = keys.filter((k) => Store.mondayWeekday(Store.parseKey(k)) <= 5);
+    return {
+      vals: keys.map((k) => {
+        const day = Store.state.days[k];
+        return Store.dayTraded(day, currentInst) ? Store.dayValue(day, currentInst) : null;
+      }),
+      // 週は曜日の頭文字、月は 1・8・15・22・29 日だけ数字
+      labels: keys.map((k) => {
+        const d = Store.parseKey(k);
+        if (historyScope === 'weekly') return WD_LETTER[Store.mondayWeekday(d) - 1];
+        return (d.getDate() - 1) % 7 === 0 ? String(d.getDate()) : '';
+      }),
+      th: Store.THRESHOLD[currentInst],
+    };
+  }
+
+  // グラフの高さ = 画面の高さから、上のバー・集計カード・下のドックを引いた残り。
+  // 画面の下に余白を残さない。小さい画面では 120px を下限にしてスクロールさせる
+  function drawBars(iv) {
+    const host = $('#bars');
+    const top = $('#history-body').getBoundingClientRect().top + window.scrollY;
+    const rest = 32 + 14 + $('#stats-card').offsetHeight + 14 + 16; // カード内側の余白・カード間・画面下端
+    const avail = window.innerHeight - ($('#dock').offsetHeight + 8) - top - rest;
+    host.innerHTML = barSVG(barData(iv), host.clientWidth, Math.max(120, Math.min(300, Math.floor(avail))));
+  }
+
+  // 正負は色ではなく、0 の線から上か下かで表す。点線は ( ) の閾値。
+  // 縦軸は閾値の線が必ず入る範囲にとるので、毎週同じ枠で「線を越えた日」を見比べられる。
+  // 取引のない期間も枠だけは描く (カードの高さが変わって画面が跳ねないように)
+  function barSVG(b, width, H) {
+    const nums = b.vals.filter((v) => v !== null);
+    const padL = 44, padR = 4, padT = 6, padB = 18;
+    let max = Math.max(0, b.th, ...nums);
+    const min = Math.min(0, -b.th, ...nums);
+    if (max === min) max = min + 1;
+    const iw = width - padL - padR, ih = H - padT - padB, slot = iw / b.vals.length;
+    const bw = Math.max(2, Math.min(20, slot * 0.6));
+    const y = (v) => padT + ih * (max - v) / (max - min);
+    const parts = [];
+    const line = (v, cls) => {
+      const yy = y(v).toFixed(1);
+      parts.push(`<line class="${cls}" x1="${padL}" x2="${width - padR}" y1="${yy}" y2="${yy}"></line>`);
+    };
+    const label = (v) => parts.push(
+      `<text class="ch-label" x="${padL - 8}" y="${(y(v) + 3.5).toFixed(1)}" text-anchor="end">${kfmt(v)}</text>`);
+    line(0, 'bar-zero');
+    label(0);
+    if (b.th) {
+      line(b.th, 'bar-th'); line(-b.th, 'bar-th');
+      label(b.th); label(-b.th);
+    } else {
+      if (max > 0 && y(0) - y(max) > 14) label(max);
+      if (min < 0 && y(min) - y(0) > 14) label(min);
+    }
+    b.vals.forEach((v, i) => {
+      if (v === null) return;
+      const x = padL + slot * i + (slot - bw) / 2;
+      // 相殺で 0 の日は、取引があったことだけ分かるよう 0 の線上に薄い印を置く
+      const h = v === 0 ? 1.5 : Math.max(1, Math.abs(y(v) - y(0)));
+      const top = v === 0 ? y(0) - 0.75 : Math.min(y(0), y(v));
+      parts.push(`<rect class="bar" x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5"></rect>`);
+    });
+    b.labels.forEach((l, i) => {
+      if (l) parts.push(`<text class="ch-label" x="${(padL + slot * (i + 0.5)).toFixed(1)}" y="${H - 4}" text-anchor="middle">${l}</text>`);
+    });
+    if (!nums.length) {
+      parts.push(`<text class="ch-label" x="${(padL + iw / 2).toFixed(1)}" y="${(y(0) - 8).toFixed(1)}" text-anchor="middle">No trades</text>`);
+    }
+    return `<svg class="chart" width="${width}" height="${H}" viewBox="0 0 ${width} ${H}" role="img" ` +
+      `aria-label="P&amp;L by ${historyScope === 'yearly' ? 'month' : 'day'}">${parts.join('')}</svg>`;
+  }
+
+  /* ---- 日 (カレンダー) ---- */
+  function calendarHTML(iv) {
+    const todayK = Store.todayKey();
+    let cells = WD_LETTER.map((w) => `<span class="cal-wd">${w}</span>`).join('');
+    cells += '<span></span>'.repeat(Store.mondayWeekday(iv.start) - 1);
+    for (const key of Store.keysIn(iv.start, iv.end)) {
       const day = Store.state.days[key];
       const cls = ['cal-cell', key === todayK ? 'today' : '', key === selectedCalKey ? 'selected' : ''].join(' ');
       // 取引した日は損益を出す。株と先物が相殺して合計 0 の日も「0」と出し、
@@ -453,7 +567,6 @@
         `<span class="cal-day">${Store.parseKey(key).getDate()}</span>` +
         `<span class="cal-profit">${txt}</span></button>`;
     }
-    // 日ビューは月次集計を出さない (月ビューと重複するため)
     return `<section class="card"><div class="cal-grid">${cells}</div></section>` +
       (selectedCalKey ? dayDetailHTML(selectedCalKey) : '');
   }
@@ -461,16 +574,17 @@
   function dayDetailHTML(key) {
     const day = Store.state.days[key];
     const editBtn = key <= Store.todayKey()
-      ? `<button class="text-btn-sm" data-edit-day="${key}">この日を入力</button>` : '';
+      ? `<button class="text-btn-sm" data-edit-day="${key}">Edit</button>` : '';
     let html = `<div class="period-head" id="day-detail"><h3>${titleFor(key)}</h3>${editBtn}</div>`;
-    if (!day) return html + '<section class="card"><p class="empty">記録なし</p></section>';
-
-    html += `<section class="card"><h2 class="card-title">Trade</h2>` +
-      sumRow('Stock', yen(day.trade.stock)) +
-      sumRow('Future', yen(day.trade.future)) + '<hr class="sep">' +
-      sumRow('Total', yen(day.trade.stock + day.trade.future), true) +
-      `</section>`;
-    if (TRIAL_TRADE_ONLY) return html;
+    const traded = day && (day.trade.stock !== 0 || day.trade.future !== 0);
+    html += traded
+      ? `<section class="card">` +
+          sumRow('Stock', yen(day.trade.stock)) +
+          sumRow('Future', yen(day.trade.future)) + '<hr class="sep">' +
+          sumRow('Total', yen(day.trade.stock + day.trade.future), true) +
+        `</section>`
+      : '<section class="card"><p class="empty">No trades</p></section>';
+    if (TRIAL_TRADE_ONLY || !day) return html;
 
     const items = Object.entries(day.food)
       .map(([id, qty]) => ({ t: Store.template(id), qty }))
@@ -478,14 +592,14 @@
       .sort((a, b) => a.t.sortOrder - b.t.sortOrder)
       .map((e) => `<li class="${e.qty > 0 ? '' : 'off'}"><span class="mark">${e.qty > 0 ? '✓' : '−'}</span>${esc(e.t.name)}${e.qty > 1 ? ` ×${e.qty}` : ''}</li>`)
       .join('');
-    html += `<section class="card"><h2 class="card-title">Food</h2><ul class="detail-food">${items || '<p class="empty">記録なし</p>'}</ul></section>`;
+    html += `<section class="card"><h2 class="card-title">Food</h2><ul class="detail-food">${items || '<p class="empty">No records</p>'}</ul></section>`;
 
     const schedule = Store.scheduleFor(key);
     const trainingRows = (schedule && schedule.items.length && day.training)
       ? schedule.items.map((item) =>
           `<div class="sum-row"><span class="l">${esc(item.name)}</span><span class="v">${day.training.done[item.id] || 0} / ${item.sets}</span></div>`
         ).join('')
-      : '<p class="empty">記録なし</p>';
+      : '<p class="empty">No records</p>';
     html += `<section class="card"><h2 class="card-title">Training${schedule && schedule.label ? ` (${esc(schedule.label)})` : ''}</h2>${trainingRows}</section>`;
     return html;
   }
@@ -507,26 +621,92 @@
     }
   });
 
-  $('#dock-ctrl').addEventListener('click', (ev) => {
-    const scopeBtn = ev.target.closest('.seg[data-scope]');
-    if (scopeBtn) {
-      historyScope = scopeBtn.dataset.scope;
-      renderHistory();
-      return;
+  /* ================= Analytics ================= */
+  /* History が「過去の各期間に何があったか」を見る画面なのに対し、
+     Analytics は「直近でどう推移しているか」を見る画面。
+     上から 結果 (P&L) → 痛み (Drawdown) → 原因 (Daily) の順に並べる。
+     数字はすべて保存済みの日次の記録から計算するだけで、データは増やさない */
+
+  // 期間は今日から遡って区切る (History は暦の週・月で区切る)。All は最初の取引日から
+  function rangeKeys() {
+    const today = Store.parseKey(Store.todayKey());
+    let start;
+    if (analyticsRange === 'all') {
+      start = Store.parseKey(Store.firstTradeKey() || Store.todayKey());
+    } else {
+      const months = analyticsRange === 'm1' ? 1 : 3;
+      start = new Date(today.getFullYear(), today.getMonth() - months, today.getDate() + 1);
     }
-    const instBtn = ev.target.closest('.seg[data-inst]');
-    if (instBtn) {
-      currentInst = instBtn.dataset.inst;
-      renderHistory();
-      return;
+    return Store.keysIn(start, Store.addDays(today, 1));
+  }
+
+  // 累積損益の折れ線。横軸は取引日 (休場日で線が平らに伸び、横ばいが長く見えないように)。
+  // 最大ドローダウンの区間に薄い帯を敷く。色は使わない
+  function lineSVG(a, width) {
+    const series = a.series;
+    if (series.length < 2) return '<p class="empty">No trades in this period</p>';
+    const H = 168, padL = 44, padR = 8, padT = 8, padB = 8;
+    const vals = series.map((p) => p.cum);
+    let max = Math.max(0, ...vals);
+    const min = Math.min(0, ...vals);
+    if (max === min) max = min + 1;
+    const iw = width - padL - padR, ih = H - padT - padB, n = series.length;
+    const x = (i) => padL + iw * i / (n - 1);
+    const y = (v) => padT + ih * (max - v) / (max - min);
+    const parts = [];
+    if (a.dd.amount > 0) {
+      parts.push(`<rect class="ch-band" x="${x(a.dd.from).toFixed(1)}" y="${padT}" ` +
+        `width="${Math.max(2, x(a.dd.to) - x(a.dd.from)).toFixed(1)}" height="${ih}"></rect>`);
     }
-    const nav = ev.target.closest('[data-nav]');
-    if (nav) {
-      offsets[historyScope] += Number(nav.dataset.nav);
-      if (historyScope === 'daily') selectedCalKey = null;
-      renderHistory();
+    parts.push(`<line class="ch-zero" x1="${padL}" x2="${width - padR}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}"></line>`);
+    parts.push(`<path class="ch-line" d="${series.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p.cum).toFixed(1)}`).join(' ')}"></path>`);
+    parts.push(`<circle class="ch-dot" cx="${x(n - 1).toFixed(1)}" cy="${y(series[n - 1].cum).toFixed(1)}" r="3"></circle>`);
+    // 縦軸の目盛りは「最高値・0・最安値」の3つだけ。0 に近すぎるものは重なるので省く
+    const ticks = [0];
+    if (max > 0 && y(0) - y(max) > 14) ticks.push(max);
+    if (min < 0 && y(min) - y(0) > 14) ticks.push(min);
+    for (const t of ticks) {
+      parts.push(`<text class="ch-label" x="${padL - 8}" y="${(y(t) + 3.5).toFixed(1)}" text-anchor="end">${kfmt(t)}</text>`);
     }
-  });
+    return `<svg class="chart" width="${width}" height="${H}" viewBox="0 0 ${width} ${H}" role="img" ` +
+      `aria-label="Cumulative P&amp;L">${parts.join('')}</svg>`;
+  }
+
+  function renderAnalytics() {
+    updateTopbar();
+    const keys = rangeKeys();
+    const s = Store.tradeStats(keys, currentInst);
+    const a = Store.drawdown(keys, currentInst);
+    const none = a.series.length < 2; // この期間に取引が1日もない
+    const lastKey = a.series[a.series.length - 1].key;
+    $('#analytics-body').innerHTML =
+      `<section class="card"><h2 class="card-title">P&amp;L</h2>` +
+        `<p class="pl-total">${yen(a.total)}</p>` +
+        `<div class="chart-host" id="line-chart"></div>` +
+        (none ? '' : `<div class="ch-x"><span>${md(keys[0])}</span><span>${md(lastKey)}</span></div>`) +
+        (a.dd.amount > 0 ? '<p class="ch-legend"><i></i>Max drawdown period</p>' : '') +
+      `</section>` +
+      `<section class="card"><h2 class="card-title">Drawdown</h2>` +
+        sumRow('Max drawdown', a.dd.amount > 0 ? yen(-a.dd.amount) : '—', false,
+          a.dd.amount > 0 ? `${md(a.dd.fromKey)} → ${md(a.dd.toKey)}` : '') +
+        // 取引がない期間に「At peak」と出すと誤解を招くので — にする
+        sumRow('Current', none ? '—' : a.current > 0 ? yen(-a.current) : '¥0', false,
+          none ? '' : a.current > 0 ? `since ${md(a.peakKey)} peak` : 'At peak') +
+        sumRow('Peak', a.peak > 0 ? yen(a.peak) : '—', false, a.peak > 0 ? md(a.peakKey) : '') +
+      `</section>` +
+      // 勝率は単独で見ないよう、平均利益・平均損失・PF と1本の流れで並べる
+      // (どれくらい勝つか → 勝った日の平均 → 負けた日の平均 → まとめた PF → 結果)
+      `<section class="card"><h2 class="card-title">Daily</h2>` +
+        sumRow('Win rate', s.winRate === null ? '—' : pct(s.winRate)) +
+        sumRow('Avg win', yenOr(s.avgWin)) +
+        sumRow('Avg loss', yenOr(s.avgLoss)) +
+        sumRow('Profit factor', s.pf === null ? '—' : s.pf.toFixed(2)) +
+        sumRow('Avg P&amp;L', yenOr(s.avgDay)) +
+      `</section>`;
+    setDockCtrl(segHTML('Range', ['m1', 'm3', 'all'], RANGE_LABEL, analyticsRange, 'range') + instSegHTML());
+    const host = $('#line-chart');
+    host.innerHTML = lineSVG(a, host.clientWidth);
+  }
 
   /* ================= 設定 ================= */
 
@@ -634,13 +814,13 @@
     if (!file) return;
     try {
       const text = await file.text();
-      if (confirm('現在のデータをバックアップの内容で置き換えます。よろしいですか?')) {
+      if (confirm('Replace all current data with this backup?')) {
         Store.importJSON(text);
         render();
-        alert('読み込みました');
+        alert('Backup imported.');
       }
     } catch (e) {
-      alert('読み込めませんでした: ' + e.message);
+      alert('Could not import: ' + e.message);
     }
     ev.target.value = '';
   });
@@ -653,6 +833,8 @@
       b.classList.toggle('active', b.dataset.tab === tab));
     $('#view-today').hidden = tab !== 'today';
     $('#view-history').hidden = tab !== 'history';
+    $('#view-analytics').hidden = tab !== 'analytics';
+    window.scrollTo(0, 0);
     render();
   }
   document.querySelectorAll('.tabbar .tab').forEach((btn) => {
@@ -661,7 +843,8 @@
 
   function render() {
     if (currentTab === 'today') renderToday();
-    else renderHistory();
+    else if (currentTab === 'history') renderHistory();
+    else renderAnalytics();
   }
 
   // 試運用中に隠す要素。要素自体は残しておき hidden を外すだけで戻せるようにする
@@ -699,7 +882,8 @@
   // 入力欄の外をタップしたらキーボードを閉じる (iOS の数字キーボードには完了ボタンがないため)
   document.addEventListener('pointerdown', (ev) => {
     const active = document.activeElement;
-    if (active && active.tagName === 'INPUT' && !ev.target.closest('input')) {
+    // 行 (label) のどこを押しても入力欄に入るので、行の中のタップでは閉じない
+    if (active && active.tagName === 'INPUT' && !ev.target.closest('input, .trade-row')) {
       active.blur();
     }
   });
