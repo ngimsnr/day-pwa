@@ -76,15 +76,13 @@
 </main>
 
 <main id="view-history" class="view" hidden>
-  <div class="segmented" id="history-seg" role="tablist">
-    <button class="seg active" data-scope="daily" role="tab">日</button>
-    <button class="seg" data-scope="weekly" role="tab">週</button>
-    <button class="seg" data-scope="monthly" role="tab">月</button>
-    <button class="seg" data-scope="yearly" role="tab">年</button>
-  </div>
   <div id="history-body"></div>
 </main>
 
+<!-- 画面下の操作ドック。タブバーの上に History の操作系 (期間の前後・期間・銘柄) が乗る。
+     中身は app.js が画面ごとに差し替える (Today は空) -->
+<div class="dock" id="dock">
+<div class="dock-ctrl" id="dock-ctrl"></div>
 <nav class="tabbar">
   <button class="tab active" data-tab="today">
     <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
@@ -95,6 +93,7 @@
     <span>History</span>
   </button>
 </nav>
+</div>
 
 <div id="sheet-addfood" class="sheet" hidden>
   <header class="sheet-header">

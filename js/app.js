@@ -40,6 +40,7 @@
   function renderToday() {
     const day = Store.ensureDay(currentDayKey);
     updateTopbar();
+    setDockCtrl(''); // Today に操作系は無い (ドックはタブバーだけ)
     renderTradeInputs(day);
     if (TRIAL_TRADE_ONLY) return;
     renderPFC(day);
@@ -322,31 +323,64 @@
 
   function renderHistory() {
     updateTopbar();
-    document.querySelectorAll('#history-seg .seg').forEach((b) =>
-      b.classList.toggle('active', b.dataset.scope === historyScope));
     const body = $('#history-body');
-    if (historyScope === 'daily') body.innerHTML = dailyHTML();
-    else if (historyScope === 'weekly') body.innerHTML = periodHTML(Store.weekInterval(offsets.weekly), weekTitle());
-    else if (historyScope === 'monthly') body.innerHTML = periodHTML(Store.monthInterval(offsets.monthly), monthTitle(offsets.monthly));
-    else body.innerHTML = periodHTML(Store.yearInterval(offsets.yearly), yearTitle());
+    let title;
+    if (historyScope === 'daily') {
+      title = monthTitle(offsets.daily);
+      body.innerHTML = dailyHTML();
+    } else if (historyScope === 'weekly') {
+      title = weekTitle();
+      body.innerHTML = periodHTML(Store.weekInterval(offsets.weekly));
+    } else if (historyScope === 'monthly') {
+      title = monthTitle(offsets.monthly);
+      body.innerHTML = periodHTML(Store.monthInterval(offsets.monthly));
+    } else {
+      title = yearTitle();
+      body.innerHTML = periodHTML(Store.yearInterval(offsets.yearly));
+    }
+    // 期間の前後・期間・銘柄は画面下のドックに出す (本文には操作を置かない)
+    setDockCtrl(
+      `<div class="navtitle">` +
+        `<button class="chev" data-nav="-1" aria-label="前の期間">‹</button>` +
+        `<h3>${esc(title)}</h3>` +
+        `<button class="chev" data-nav="1" aria-label="次の期間">›</button>` +
+      `</div>` +
+      scopeSegHTML() + instSegHTML());
   }
+
+  // ドックは画面によって高さが変わる (Today はタブバーだけ / History は操作系3段)。
+  // 同じ高さの余白を本文の下に作り、最後の行がドックに隠れないようにする
+  function setDockCtrl(html) {
+    $('#dock-ctrl').innerHTML = html;
+    document.body.style.paddingBottom = ($('#dock').offsetHeight + 8) + 'px';
+  }
+  window.addEventListener('resize', () => {
+    document.body.style.paddingBottom = ($('#dock').offsetHeight + 8) + 'px';
+  });
 
   const sumRow = (label, value, total) =>
     `<div class="sum-row ${total ? 'total' : ''}"><span class="l">${label}</span><span class="v">${value}</span></div>`;
 
-  // 銘柄タブ (All / Stock / Future)。日ビューはカレンダー、週月年は集計の対象を切り替える。
-  // 描画のたびに作り直すので、クリックは #history-body に委譲して受ける
+  // ドックのタブ2本。どちらも「何を見るか」を決める対等な操作なので、
+  // 大きさ・地の色を揃えてある (入れ子ではないため差をつける理由がない)。
+  // 描画のたびに作り直すので、クリックは #dock-ctrl に委譲して受ける
+  const SCOPE_LABEL = { daily: '日', weekly: '週', monthly: '月', yearly: '年' };
   const INST_LABEL = { all: 'All', stock: 'Stock', future: 'Future' };
-  function instSegHTML() {
-    const tabs = Store.INSTRUMENTS.map((k) => {
-      const on = k === currentInst;
-      return `<button class="seg${on ? ' active' : ''}" data-inst="${k}" role="tab" aria-selected="${on}">${INST_LABEL[k]}</button>`;
-    }).join('');
-    return `<div class="segmented inner" role="tablist" aria-label="銘柄">${tabs}</div>`;
-  }
 
-  const periodHead = (title) =>
-    `<div class="period-head"><button class="chev" data-nav="-1" aria-label="前の期間">‹</button><h3>${title}</h3><button class="chev" data-nav="1" aria-label="次の期間">›</button></div>`;
+  const segHTML = (label, items, current, attr) =>
+    `<div class="segmented" role="tablist" aria-label="${label}">` +
+    items.map((k) => {
+      const on = k === current;
+      return `<button class="seg${on ? ' active' : ''}" data-${attr}="${k}" role="tab" aria-selected="${on}">` +
+        (attr === 'scope' ? SCOPE_LABEL[k] : INST_LABEL[k]) + `</button>`;
+    }).join('') + `</div>`;
+
+  function scopeSegHTML() {
+    return segHTML('期間', ['daily', 'weekly', 'monthly', 'yearly'], historyScope, 'scope');
+  }
+  function instSegHTML() {
+    return segHTML('銘柄', Store.INSTRUMENTS, currentInst, 'inst');
+  }
 
   function weekTitle() {
     const { start, end } = Store.weekInterval(offsets.weekly);
@@ -379,11 +413,11 @@
       sumRow('Profit factor', stats.pf === null ? '—' : stats.pf.toFixed(2));
   }
 
-  function periodHTML(interval, title) {
+  function periodHTML(interval) {
     const keys = Store.keysIn(interval.start, interval.end);
-    let html = periodHead(title) +
+    let html =
       `<section class="card"><h2 class="card-title">Trade</h2>` +
-        instSegHTML() + tradeStatsHTML(keys) +
+        tradeStatsHTML(keys) +
       `</section>`;
     if (TRIAL_TRADE_ONLY) return html;
 
@@ -419,9 +453,8 @@
         `<span class="cal-day">${Store.parseKey(key).getDate()}</span>` +
         `<span class="cal-profit">${txt}</span></button>`;
     }
-    // 日ビューは月次集計を出さない (月ビューと重複するため)。銘柄タブだけカレンダーの上に置く
-    return periodHead(monthTitle(offsets.daily)) +
-      `<section class="card">${instSegHTML()}<div class="cal-grid">${cells}</div></section>` +
+    // 日ビューは月次集計を出さない (月ビューと重複するため)
+    return `<section class="card"><div class="cal-grid">${cells}</div></section>` +
       (selectedCalKey ? dayDetailHTML(selectedCalKey) : '');
   }
 
@@ -458,23 +491,10 @@
   }
 
   $('#history-body').addEventListener('click', (ev) => {
-    const instBtn = ev.target.closest('.seg[data-inst]');
-    if (instBtn) {
-      currentInst = instBtn.dataset.inst;
-      renderHistory();
-      return;
-    }
     const edit = ev.target.closest('[data-edit-day]');
     if (edit) {
       currentDayKey = edit.dataset.editDay;
       selectTab('today');
-      return;
-    }
-    const nav = ev.target.closest('[data-nav]');
-    if (nav) {
-      offsets[historyScope] += Number(nav.dataset.nav);
-      if (historyScope === 'daily') selectedCalKey = null;
-      renderHistory();
       return;
     }
     const cell = ev.target.closest('.cal-cell[data-key]');
@@ -487,11 +507,25 @@
     }
   });
 
-  $('#history-seg').addEventListener('click', (ev) => {
-    const seg = ev.target.closest('.seg');
-    if (!seg) return;
-    historyScope = seg.dataset.scope;
-    renderHistory();
+  $('#dock-ctrl').addEventListener('click', (ev) => {
+    const scopeBtn = ev.target.closest('.seg[data-scope]');
+    if (scopeBtn) {
+      historyScope = scopeBtn.dataset.scope;
+      renderHistory();
+      return;
+    }
+    const instBtn = ev.target.closest('.seg[data-inst]');
+    if (instBtn) {
+      currentInst = instBtn.dataset.inst;
+      renderHistory();
+      return;
+    }
+    const nav = ev.target.closest('[data-nav]');
+    if (nav) {
+      offsets[historyScope] += Number(nav.dataset.nav);
+      if (historyScope === 'daily') selectedCalKey = null;
+      renderHistory();
+    }
   });
 
   /* ================= 設定 ================= */

@@ -202,15 +202,32 @@ li:not(.off) .checkmark::after {
 .tr-count { margin-left: auto; font-size: 12px; color: var(--text2); font-variant-numeric: tabular-nums; }
 .tr-rest { font-size: 14px; color: var(--text2); }
 
-/* ---- tab bar ---- */
-.tabbar {
+/* ---- 画面下の操作ドック (タブバー + History の操作系) ----
+   History の操作 (期間の前後・期間・銘柄) は毎回押すもの。画面の上に置くと
+   片手で持ったとき親指が届かないので、タブバーの上にまとめて固定する。
+   読むもの (数字) は上、押すものは下。 */
+.dock {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
-  display: flex;
   border-top: 0.5px solid var(--border);
   background: color-mix(in srgb, var(--card) 92%, transparent);
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
   padding-bottom: env(safe-area-inset-bottom);
 }
+.dock-ctrl { padding: 8px 16px 0; max-width: 560px; margin: 0 auto; }
+.dock-ctrl:empty { display: none; }
+/* 親指は指先より精度が落ちるので、ドック内のタブは本体より高くする */
+.dock-ctrl .seg { padding: 7px 0; }
+.dock-ctrl .segmented:last-child { margin-bottom: 8px; }
+/* 前の期間 ‹ / 期間名 / 次の期間 › 。今までと同じ形のまま下ろしている */
+.navtitle {
+  display: flex; align-items: center; justify-content: space-between;
+  padding-bottom: 6px;
+}
+/* h3 は body のリセット対象外なので、既定の上下マージン (計25px) を自分で消す */
+.navtitle h3 { margin: 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* ---- tab bar ---- */
+.tabbar { display: flex; }
 .tab {
   flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px;
   padding: 8px 0 6px; font-size: 10px; color: var(--text2);
@@ -223,14 +240,11 @@ li:not(.off) .checkmark::after {
   background: var(--track); border-radius: 9px;
   margin-bottom: 12px;
 }
-.seg { flex: 1; font-size: 13px; padding: 5px 0; border-radius: 7px; color: var(--text2); }
-.seg.active { background: var(--card); color: var(--text); font-weight: 600; }
-/* カード内に置く銘柄タブ (All / Stock / Future)。期間タブより一段控えめに */
-.segmented.inner {
-  margin-bottom: 10px;
-  background: color-mix(in srgb, var(--track) 70%, transparent);
+.seg {
+  flex: 1; font-size: 13px; line-height: 20px; padding: 5px 0;
+  border-radius: 7px; color: var(--text2);
 }
-.segmented.inner .seg { font-size: 12px; padding: 4px 0; }
+.seg.active { background: var(--card); color: var(--text); font-weight: 600; }
 
 .period-head {
   display: flex; align-items: center; justify-content: space-between;
