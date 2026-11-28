@@ -1,10 +1,13 @@
 'use strict';
 
-/* データ層: localStorage への永続化・日次レコード生成・集計。UI には依存しない。 */
+/* データ層: localStorage への永続化・日次レコード生成・集計。UI には依存しない。
+   2026-11-28 (v14) から Trade 専用。食事・トレーニングは画面から外したが、
+   本人が入力した記録 (templates / settings / days[].food / days[].training) は
+   消さずに保存データの中に残している (読み書きはしない)。 */
 const Store = (() => {
   const KEY = 'day-app-state-v1';
 
-  /* ---- トレーニングメニュー (週スケジュール)。メニュー変更はここを編集 ---- */
+  /* ---- 移行専用: 旧トレーニングメニュー。v2・v11 の移行が参照する (画面では使わない) ---- */
   function defaultSchedules() {
     const upper = () => [
       { id: 'pushup', name: 'プッシュアップ', sets: 3, detail: '15回' },
@@ -36,48 +39,9 @@ const Store = (() => {
     ];
   }
 
-  const DATA_VERSION = 13;
+  const DATA_VERSION = 14;
 
-  /* ---- トレードルール (閾値の変更はここを編集) ----
-     上にあるほど強い制限。複数成立時は最初に成立したものを表示する。
-     level: stop = 白黒反転の帯 / caution = 枠付きの帯。
-     判定はラチェット式: 損失ルールは当日安値 (lo)、利益ルールは当日高値 (hi) に
-     対して行う。高値/安値は片方向にしか動かないため、いちど発動したモードは
-     その日のうちは戻らない (取り返しても・返上しても帯は変わらない) */
-  const TRADE_RULES = [
-    { id: 'loss-stop',   level: 'stop',    label: '本日終了', cond: '−5万',  test: (m) => m.lo <= -50000 },
-    { id: 'profit-stop', level: 'stop',    label: '勝ち逃げ', cond: '+10万', test: (m) => m.hi >= 100000 },
-    { id: 'protect',     level: 'caution', label: '利益防衛', cond: '+5万',  test: (m) => m.hi >= 50000 },
-  ];
-
-  // その日の損益からモードを判定する。該当なし (通常モード) は rule: null。
-  // モードは保存せず毎回導出する: 記録変更時の再判定と日付リセットが自動で成立する。
-  // 未確定の現在値も高値/安値に織り込んで判定する (保存前でも帯は即反応する)
-  function tradeMode(day) {
-    const total = day.trade.stock;
-    const m = {
-      hi: Math.max(day.trade.hi != null ? day.trade.hi : total, total),
-      lo: Math.min(day.trade.lo != null ? day.trade.lo : total, total),
-    };
-    return { total, rule: TRADE_RULES.find((r) => r.test(m)) || null };
-  }
-
-  // 当日の高値/安値ウォーターマークに現在の合計を確定反映する。
-  // 入力のたびには呼ばない (打ち間違いの途中経過を焼き付けないため)。
-  // 呼び出しは UI 側の安定タイミング: 入力が数秒止まったとき・画面を離れるとき・描画時
-  function commitTradeWatermark(day) {
-    const total = day.trade.stock;
-    const hi = Math.max(day.trade.hi != null ? day.trade.hi : 0, total);
-    const lo = Math.min(day.trade.lo != null ? day.trade.lo : 0, total);
-    if (day.trade.hi !== hi || day.trade.lo !== lo) {
-      day.trade.hi = hi;
-      day.trade.lo = lo;
-      save();
-    }
-  }
-
-  /* ---- 初期登録される食材 (分量あたりの PFC)。値の変更はここを編集。
-     常時表示される「固定食材」ではなく、新規インストール時に登録される初期ラインナップ ---- */
+  /* ---- 移行専用: 旧固定食材 (分量あたりの PFC)。v3〜v8 の移行が参照する (画面では使わない) ---- */
   const DEFAULT_FOODS = [
     // [名前, 分量, P, F, C]
     ['キウイ', '1個', 0.9, 0.2, 11.5],
@@ -89,15 +53,7 @@ const Store = (() => {
   ];
 
   function defaultState() {
-    return {
-      version: DATA_VERSION,
-      settings: { proteinTarget: 100, fatTarget: 60, carbTarget: 250 },
-      templates: DEFAULT_FOODS.map(([name, unit, p, f, c], i) => ({
-        id: 'd' + (i + 1), name, unit, p, f, c, sortOrder: i, lastUsedAt: 0,
-      })),
-      schedules: defaultSchedules(),
-      days: {},
-    };
+    return { version: DATA_VERSION, settings: {}, templates: [], days: {} };
   }
 
   /* ---- 既存端末データの移行 (v1 → v2 → v3)。記録は保ったまま新形式へ ---- */
@@ -127,6 +83,7 @@ const Store = (() => {
     if (s.version === 10) migrateV11(s);
     if (s.version === 11) migrateV12(s);
     if (s.version === 12) migrateV13(s);
+    if (s.version === 13) migrateV14(s);
     return s;
   }
 
@@ -296,6 +253,20 @@ const Store = (() => {
     s.version = 13;
   }
 
+  // v14: Trade 専用を本採用にし、使わなくなった派生データを片付ける (2026-11-28)。
+  // 消すのは、帯の判定に使っていた日中の高値/安値 (hi/lo) と、
+  // コードから作り直していたトレーニングメニュー (schedules) だけ。どちらも本人の入力ではない。
+  // 食事・トレーニングの記録 (templates / settings / days[].food / days[].training) は
+  // 画面では使わないが、本人の入力なので残す。stock / future には触れない
+  function migrateV14(s) {
+    for (const day of Object.values(s.days)) {
+      delete day.trade.hi;
+      delete day.trade.lo;
+    }
+    delete s.schedules;
+    s.version = 14;
+  }
+
   let state;
   try {
     state = migrate(JSON.parse(localStorage.getItem(KEY))) || defaultState();
@@ -348,76 +319,17 @@ const Store = (() => {
 
   /* ---- 日次レコード ---- */
 
-  // その日のレコードを保証する。冪等。
-  // 食事は空で始まり、その日に食べたものだけを「＋ 追加」から積む
-  // (日によって食べるものが変わるため、常時表示される固定食材は持たない)
+  // その日のレコードを保証する。冪等
   function ensureDay(key) {
     let day = state.days[key];
     if (!day) {
-      day = state.days[key] = {
-        trade: { stock: 0, future: 0, hi: 0, lo: 0 },
-        food: {},
-        training: { done: {} },
-      };
+      day = state.days[key] = { trade: { stock: 0, future: 0 } };
       save();
-    } else if (key === todayKey()) {
-      if (!day.training || !day.training.done) { day.training = { done: {} }; save(); }
     }
     return day;
   }
 
-  function scheduleFor(key) {
-    const wd = mondayWeekday(parseKey(key));
-    return state.schedules.find((s) => s.weekday === wd) || null;
-  }
-
-  function template(id) {
-    return state.templates.find((t) => t.id === id) || null;
-  }
-
-  function addTemplate(name, unit, p, f, c) {
-    const t = {
-      id: 'x' + Date.now(), name, unit, p, f, c,
-      sortOrder: Date.now(), lastUsedAt: Date.now(),
-    };
-    state.templates.push(t);
-    save();
-    return t;
-  }
-
-  function updateTemplate(id, fields) {
-    const t = template(id);
-    if (t) { Object.assign(t, fields); save(); }
-  }
-
-  // テンプレート削除。全日付の記録からもその食材の行を取り除く
-  function deleteTemplate(id) {
-    state.templates = state.templates.filter((t) => t.id !== id);
-    for (const day of Object.values(state.days)) {
-      delete day.food[id];
-    }
-    save();
-  }
-
-  // 登録済み食材の一覧 (最近使った順)。limit 省略で全件
-  function recentTemplates(limit) {
-    const list = state.templates.slice().sort((a, b) => b.lastUsedAt - a.lastUsedAt);
-    return limit ? list.slice(0, limit) : list;
-  }
-
   /* ---- 集計 ---- */
-
-  // チェックした食材の PFC 合計 (個数を掛ける)
-  function pfcTotals(day) {
-    const acc = { p: 0, f: 0, c: 0 };
-    if (!day) return acc;
-    for (const [id, qty] of Object.entries(day.food)) {
-      if (!qty) continue;
-      const t = template(id);
-      if (t) { acc.p += t.p * qty; acc.f += t.f * qty; acc.c += t.c * qty; }
-    }
-    return acc;
-  }
 
   /* ---- Trade の銘柄 (2026-12 から Stock / Future の2本立て) ----
      合算 (all) は両方の合計。( ) の内数に使う閾値は銘柄ごとに持つ。
@@ -521,64 +433,27 @@ const Store = (() => {
     return { series, total: cum, peak, peakKey, current: peak - cum, dd };
   }
 
-  // 記録がある日の日次達成率の平均。1日もなければ null。
-  function foodRates(keys) {
-    const s = state.settings;
-    let p = 0, f = 0, c = 0, n = 0;
-    for (const key of keys) {
-      const day = state.days[key];
-      if (!day || !Object.values(day.food).some((q) => q > 0)) continue;
-      const t = pfcTotals(day);
-      p += t.p / Math.max(s.proteinTarget, 1);
-      f += t.f / Math.max(s.fatTarget, 1);
-      c += t.c / Math.max(s.carbTarget, 1);
-      n += 1;
-    }
-    return n === 0 ? null : { p: p / n, f: f / n, c: c / n };
-  }
-
-  // その日のトレーニングが完了しているか。
-  // 通常日 = 全種目のセット完了、anyOne の日 (土日) = どれか1種目の完了で達成。
-  function isDayTrainingComplete(day, schedule) {
-    if (!schedule || !schedule.items.length) return false;
-    const done = (day && day.training && day.training.done) || {};
-    const ok = (item) => (done[item.id] || 0) >= item.sets;
-    // required の項目は曜日に関係なく全て必須。anyOne はそれ以外にだけ効かせる
-    // (これが無いと、土日に PAO だけで達成になってしまう)
-    const required = schedule.items.filter((i) => i.required);
-    const rest = schedule.items.filter((i) => !i.required);
-    if (!required.every(ok)) return false;
-    if (!rest.length) return true;
-    return schedule.anyOne ? rest.some(ok) : rest.every(ok);
-  }
-
-  // その日の「達成」= Training 達成 かつ Food を1つ以上チェック。
-  // Trade は含めない (ノートレードの日が未達成になるのは違うため)。
-  function isDayComplete(key) {
-    const day = state.days[key];
-    if (!day) return false;
-    const foodRecorded = Object.values(day.food).some((q) => q > 0);
-    return foodRecorded && isDayTrainingComplete(day, scheduleFor(key));
-  }
-
-  // 達成日数 / 予定日数。未来日は分母に入れない。
-  function trainingSummary(keys) {
-    const today = todayKey();
-    let completed = 0, scheduled = 0;
-    for (const key of keys) {
-      if (key > today) continue;
-      const schedule = scheduleFor(key);
-      if (!schedule || !schedule.items.length) continue;
-      scheduled += 1;
-      if (isDayTrainingComplete(state.days[key], schedule)) completed += 1;
-    }
-    return { completed, scheduled };
-  }
-
   /* ---- バックアップ ---- */
 
   function exportJSON() {
     return JSON.stringify(state, null, 1);
+  }
+
+  // 最後にバックアップを書き出した時刻。記録はこの端末の中にしかないので、
+  // 設定画面で「何日前か」を出して書き出し忘れに気づけるようにする。
+  // 記録本体とは別のキーに置く (データ形式を変えない・取り込みで上書きされない)。
+  // 書き出しボタンを押した時刻であって、ファイルの保存までは確認できない
+  const BACKUP_KEY = 'day-last-backup';
+  function markBackup() {
+    try { localStorage.setItem(BACKUP_KEY, String(Date.now())); } catch (e) { /* 保存できなくても書き出しは続ける */ }
+  }
+  function lastBackupAt() {
+    try {
+      const v = Number(localStorage.getItem(BACKUP_KEY));
+      return v > 0 ? v : null;
+    } catch (e) {
+      return null;
+    }
   }
 
   // 取り込むデータは「他人が作った可能性のある外部入力」として扱う。
@@ -631,18 +506,11 @@ const Store = (() => {
           done[str(id, 64)] = Math.round(num(n, 0, 99));
         }
       }
-      days[key] = {
-        food,
-        // 高値/安値は検証できない派生値。範囲外なら最終値から引き直し、
-        // 必ず lo <= min(0, stock) かつ hi >= max(0, stock) を満たすよう整合させる
-        trade: {
-          stock,
-          future,
-          hi: Math.max(Math.round(numOr(tr.hi, -MONEY, MONEY, Math.max(0, stock))), stock, 0),
-          lo: Math.min(Math.round(numOr(tr.lo, -MONEY, MONEY, Math.min(0, stock))), stock, 0),
-        },
-        training: { done },
-      };
+      const day = { trade: { stock, future } };
+      // 食事・トレーニングは画面で使わない保管用の記録。中身がある日だけ残す
+      if (Object.keys(food).length) day.food = food;
+      if (Object.keys(done).length) day.training = { done };
+      days[key] = day;
     }
 
     const st = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
@@ -654,8 +522,6 @@ const Store = (() => {
         carbTarget: numOr(st.carbTarget, 1, 1000, 250),
       },
       templates,
-      // スケジュールは取り込まない。固定メニューを信頼済みの定義で作り直す
-      schedules: defaultSchedules(),
       days,
     };
   }
@@ -682,10 +548,9 @@ const Store = (() => {
     save,
     dateKey, parseKey, todayKey, mondayWeekday, addDays, keysIn,
     weekInterval, monthInterval, yearInterval,
-    ensureDay, scheduleFor, template, addTemplate, updateTemplate, deleteTemplate, recentTemplates,
-    tradeMode, TRADE_RULES, commitTradeWatermark,
+    ensureDay,
     INSTRUMENTS, THRESHOLD, dayValue, dayTraded, firstTradeKey, drawdown,
-    pfcTotals, tradeSummary, tradeStats, foodRates, trainingSummary, isDayTrainingComplete, isDayComplete,
-    exportJSON, importJSON, exportCSV,
+    tradeSummary, tradeStats,
+    exportJSON, importJSON, exportCSV, markBackup, lastBackupAt,
   };
 })();

@@ -40,9 +40,9 @@
 </header>
 
 <main id="view-today" class="view">
-  <div id="trade-mode" class="trade-mode" role="status"></div>
   <div id="today-total" class="today-total" role="status" aria-live="polite"></div>
 
+  <!-- 行全体が label。行のどこを押しても入力欄に入る -->
   <section class="card">
     <label class="trade-row" for="in-stock">
       <span class="trade-label">Stock</span>
@@ -55,20 +55,6 @@
       <button type="button" class="sign-btn" id="sign-future" aria-label="Toggle sign for Future">+</button>
       <input id="in-future" class="trade-input" type="text" inputmode="numeric" placeholder="0" autocomplete="off">
     </label>
-    <hr class="sep" id="sep-rules">
-    <div id="trade-rules" class="trade-rules"></div>
-  </section>
-
-  <section class="card" id="card-food">
-    <h2 class="card-title">Food</h2>
-    <div class="pfc-row" id="pfc-bars"></div>
-    <ul id="food-list" class="food-list"></ul>
-    <button id="btn-addfood" class="pill-btn">＋ 追加</button>
-  </section>
-
-  <section class="card" id="card-training">
-    <h2 class="card-title">Training</h2>
-    <div id="training-body"></div>
   </section>
 </main>
 
@@ -100,28 +86,6 @@
 </nav>
 </div>
 
-<div id="sheet-addfood" class="sheet" hidden>
-  <header class="sheet-header">
-    <button class="text-btn" id="addfood-cancel">キャンセル</button>
-    <h2>食材を追加</h2>
-    <button class="text-btn strong" id="addfood-save" disabled>追加</button>
-  </header>
-  <div class="sheet-body">
-    <div class="form-group">
-      <p class="mini-label">新しい食材</p>
-      <div class="form-row"><label for="af-name">名前</label><input id="af-name" type="text" autocomplete="off"></div>
-      <div class="form-row"><label for="af-unit">分量 (任意)</label><input id="af-unit" type="text" placeholder="1個 / 100g など" autocomplete="off"></div>
-      <div class="form-row"><label for="af-p">P (g)</label><input id="af-p" type="text" inputmode="decimal" placeholder="0"></div>
-      <div class="form-row"><label for="af-f">F (g)</label><input id="af-f" type="text" inputmode="decimal" placeholder="0"></div>
-      <div class="form-row"><label for="af-c">C (g)</label><input id="af-c" type="text" inputmode="decimal" placeholder="0"></div>
-    </div>
-    <div class="form-group" id="af-recent-wrap" hidden>
-      <p class="mini-label">登録済みの食材 (タップで今日に追加。名前欄で絞り込み)</p>
-      <ul id="af-recent" class="recent-list"></ul>
-    </div>
-  </div>
-</div>
-
 <div id="sheet-settings" class="sheet" hidden>
   <header class="sheet-header">
     <span class="text-btn" aria-hidden="true"></span>
@@ -129,18 +93,10 @@
     <button class="text-btn strong" id="settings-done">Done</button>
   </header>
   <div class="sheet-body">
-    <div class="form-group" id="settings-pfc">
-      <p class="mini-label">目標 PFC (g / 日)</p>
-      <div class="form-row"><label for="set-p">Protein</label><input id="set-p" type="text" inputmode="numeric"></div>
-      <div class="form-row"><label for="set-f">Fat</label><input id="set-f" type="text" inputmode="numeric"></div>
-      <div class="form-row"><label for="set-c">Carb</label><input id="set-c" type="text" inputmode="numeric"></div>
-    </div>
-    <div class="form-group" id="extras-group" hidden>
-      <p class="mini-label">登録食材の編集 (タップで編集)</p>
-      <div id="extras-list"></div>
-    </div>
     <div class="form-group">
       <p class="mini-label">Data</p>
+      <!-- 記録はこの端末の中にしかない。最後に書き出した日を出して、書き出し忘れに気づけるようにする -->
+      <p class="backup-status" id="backup-status"></p>
       <button class="pill-btn wide" id="btn-export-json">Export backup (JSON)</button>
       <button class="pill-btn wide" id="btn-export-csv">Export records (CSV)</button>
       <button class="pill-btn wide" id="btn-import-json">Import backup</button>

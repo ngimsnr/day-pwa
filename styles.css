@@ -1,3 +1,4 @@
+/* 配色は White / Black / Gray のみ。色で情報を伝えない (正負は記号と上下で表す) */
 :root {
   --bg: #f2f2f7;
   --card: #ffffff;
@@ -30,16 +31,16 @@ body {
   color: var(--text);
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
+  /* 実際の値はドックの高さに合わせて app.js が入れる */
   padding-bottom: calc(64px + env(safe-area-inset-bottom));
 }
 
-/* display を持つ要素にも hidden を効かせる (帯・カードを隠す土台) */
+/* display を持つ要素にも hidden を効かせる */
 [hidden] { display: none !important; }
 
 button { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer; }
 input { font: inherit; color: inherit; }
-h1, h2, p, ul { margin: 0; }
-ul { padding: 0; list-style: none; }
+h1, h2, h3, p { margin: 0; }
 
 /* ---- top bar ---- */
 .topbar {
@@ -50,10 +51,6 @@ ul { padding: 0; list-style: none; }
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
 }
 .topbar h1 { font-size: 17px; font-weight: 600; }
-.day-dot {
-  display: inline-block; width: 6px; height: 6px; border-radius: 50%;
-  background: var(--text); vertical-align: middle; margin-left: 7px; margin-top: -2px;
-}
 .topbar-zone { flex: 1; display: flex; }
 .topbar-zone.right { justify-content: flex-end; }
 .title-nav { display: flex; align-items: center; gap: 2px; }
@@ -79,39 +76,19 @@ ul { padding: 0; list-style: none; }
 .sep { border: none; border-top: 0.5px solid var(--border); margin: 4px 0; }
 .mini-label { font-size: 12px; color: var(--text2); margin: 10px 0 4px; }
 .note { font-size: 13px; color: var(--text2); line-height: 1.7; }
+.empty { font-size: 13px; color: var(--text2); padding: 4px 0; }
 
-/* ---- trade ---- */
-/* ---- 損益連動モード帯 (モノクロ2段階: 枠 → 白黒反転) ---- */
-.trade-mode {
-  display: flex; align-items: center; gap: 8px;
-  border-radius: 16px; padding: 12px 16px; margin-bottom: 14px;
-  font-size: 15px;
-}
-.trade-mode.normal { padding: 2px 16px 8px; font-size: 12px; color: var(--text2); }
-.trade-mode.caution { background: var(--card); border: 1px solid var(--text2); font-weight: 600; }
-.trade-mode.stop { background: var(--text); color: var(--bg); font-weight: 700; font-size: 17px; }
-.tm-total { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 400; }
-.trade-mode.stop .tm-total { font-weight: 600; }
-
-/* ---- ルール一覧 (閾値順の固定3行。発動中のみ強調) ---- */
-.trade-rules { padding-top: 6px; }
-.rule-row {
-  display: flex; justify-content: space-between;
-  font-size: 12px; color: var(--text2); padding: 2px 0;
-  font-variant-numeric: tabular-nums;
-}
-.rule-row.active { color: var(--text); font-weight: 600; }
-
-/* ---- 今日の合計 (帯のあった位置。判定はしない) ---- */
+/* ---- Today ---- */
+/* 今日の合計。判定はしない */
 .today-total {
-  display: flex; align-items: baseline; justify-content: center; gap: 2px;
+  display: flex; align-items: baseline; justify-content: center;
   padding: 18px 16px 22px;
+  font-size: 38px; font-weight: 600; line-height: 1;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
-.today-total .v { font-size: 38px; font-weight: 600; line-height: 1; }
 /* 未記録の日は控えめに。「まだ入れていない」が一目で分かる */
-.today-total.empty .v { color: var(--text2); font-weight: 400; }
+.today-total.empty { color: var(--text2); font-weight: 400; }
 
 /* 行全体が label。行のどこを押しても入力欄に入る */
 .trade-row { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 0; cursor: text; }
@@ -132,80 +109,8 @@ ul { padding: 0; list-style: none; }
 }
 .trade-input:focus { border-bottom-color: var(--text); }
 
-/* ---- food ---- */
-.pfc-row { display: flex; gap: 14px; margin-bottom: 12px; }
-.pfc { flex: 1; }
-.pfc-head { display: flex; align-items: baseline; gap: 4px; }
-.pfc-head b { font-size: 14px; font-weight: 600; }
-.pfc-head span { font-size: 11px; color: var(--text2); font-variant-numeric: tabular-nums; }
-.pfc-track { height: 4px; border-radius: 2px; background: var(--track); margin-top: 5px; overflow: hidden; }
-.pfc-fill { height: 100%; background: var(--text); border-radius: 2px; }
-
-.food-list li {
-  display: flex; align-items: center; gap: 10px;
-  padding: 7px 0; font-size: 15px;
-  border-bottom: 0.5px solid var(--border);
-  min-height: 40px;
-}
-.food-name { flex: 1; min-width: 0; }
-.food-unit { font-size: 11px; color: var(--text2); margin-left: 6px; }
-.qty-ctl { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.qty-btn {
-  width: 28px; height: 28px; border-radius: 7px;
-  border: 0.5px solid var(--border); color: var(--text2);
-  font-size: 15px; line-height: 1;
-}
-.qty-btn:active { background: var(--press); }
-.qty-val {
-  min-width: 26px; text-align: center;
-  font-size: 12px; font-variant-numeric: tabular-nums;
-}
-.food-list li:last-child { border-bottom: none; }
-.food-list li.off { color: var(--text2); }
-.checkmark {
-  width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
-  border: 1.5px solid var(--text2); position: relative;
-}
-li:not(.off) .checkmark { background: var(--text); border-color: var(--text); }
-li:not(.off) .checkmark::after {
-  content: ""; position: absolute; left: 7px; top: 3px;
-  width: 5px; height: 10px;
-  border: solid var(--card); border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
-}
-
-.pill-btn {
-  display: inline-block; margin-top: 10px;
-  font-size: 14px; padding: 7px 16px;
-  border: 0.5px solid var(--border); border-radius: 10px;
-}
-.pill-btn:active { background: var(--press); }
-.pill-btn.wide { display: block; width: 100%; margin-top: 8px; text-align: center; }
-
-/* ---- training ---- */
-.tr-menu-label { font-size: 13px; font-weight: 600; color: var(--text2); margin-bottom: 8px; letter-spacing: 0.04em; }
-.tr-hint { font-size: 12px; color: var(--text2); margin-bottom: 8px; }
-.tr-item { padding: 8px 0; border-bottom: 0.5px solid var(--border); }
-.tr-item:last-child { border-bottom: none; padding-bottom: 0; }
-.tr-name { font-size: 15px; font-weight: 600; }
-.tr-target { font-size: 12px; color: var(--text2); margin-left: 8px; font-weight: 400; }
-.tr-sets { display: flex; align-items: center; gap: 14px; margin-top: 8px; }
-.tr-box {
-  width: 30px; height: 30px; border-radius: 8px;
-  border: 1.5px solid var(--text2); position: relative;
-}
-.tr-box.done { background: var(--text); border-color: var(--text); }
-.tr-box.done::after {
-  content: ""; position: absolute; left: 10px; top: 5px;
-  width: 6px; height: 12px;
-  border: solid var(--card); border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
-}
-.tr-count { margin-left: auto; font-size: 12px; color: var(--text2); font-variant-numeric: tabular-nums; }
-.tr-rest { font-size: 14px; color: var(--text2); }
-
-/* ---- 画面下の操作ドック (タブバー + History の操作系) ----
-   History の操作 (期間の前後・期間・銘柄) は毎回押すもの。画面の上に置くと
+/* ---- 画面下の操作ドック (タブバー + History / Analytics の操作系) ----
+   操作 (期間の前後・期間・銘柄) は毎回押すもの。画面の上に置くと
    片手で持ったとき親指が届かないので、タブバーの上にまとめて固定する。
    読むもの (数字) は上、押すものは下。 */
 .dock {
@@ -220,13 +125,26 @@ li:not(.off) .checkmark::after {
 /* 親指は指先より精度が落ちるので、ドック内のタブは本体より高くする */
 .dock-ctrl .seg { padding: 7px 0; }
 .dock-ctrl .segmented:last-child { margin-bottom: 8px; }
-/* 前の期間 ‹ / 期間名 / 次の期間 › 。今までと同じ形のまま下ろしている */
+/* 前の期間 ‹ / 期間名 / 次の期間 › */
 .navtitle {
   display: flex; align-items: center; justify-content: space-between;
   padding-bottom: 6px;
 }
-/* h3 は body のリセット対象外なので、既定の上下マージン (計25px) を自分で消す */
-.navtitle h3 { margin: 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.navtitle h3 { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.chev { padding: 4px 10px; color: var(--text); font-size: 17px; }
+.chev:disabled { opacity: 0.25; }
+
+.segmented {
+  display: flex; gap: 2px; padding: 2px;
+  background: var(--track); border-radius: 9px;
+  margin-bottom: 12px;
+}
+/* 行の高さは固定する。既定の normal だと日本語と英字で行の高さが変わり、帯がずれる */
+.seg {
+  flex: 1; font-size: 13px; line-height: 20px; padding: 5px 0;
+  border-radius: 7px; color: var(--text2);
+}
+.seg.active { background: var(--card); color: var(--text); font-weight: 600; }
 
 /* ---- tab bar ---- */
 .tabbar { display: flex; }
@@ -236,26 +154,7 @@ li:not(.off) .checkmark::after {
 }
 .tab.active { color: var(--text); }
 
-/* ---- history ---- */
-.segmented {
-  display: flex; gap: 2px; padding: 2px;
-  background: var(--track); border-radius: 9px;
-  margin-bottom: 12px;
-}
-.seg {
-  flex: 1; font-size: 13px; line-height: 20px; padding: 5px 0;
-  border-radius: 7px; color: var(--text2);
-}
-.seg.active { background: var(--card); color: var(--text); font-weight: 600; }
-
-.period-head {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 2px 4px 12px;
-}
-.period-head h3 { margin: 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.chev { padding: 4px 10px; color: var(--text); font-size: 17px; }
-.chev:disabled { opacity: 0.25; }
-
+/* ---- 集計の行 ---- */
 .sum-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 14px; padding: 6px 0; }
 .sum-row .l { color: var(--text2); }
 .sum-row .v { font-variant-numeric: tabular-nums; text-align: right; }
@@ -282,6 +181,12 @@ li:not(.off) .checkmark::after {
 }
 .cal-day { font-variant-numeric: tabular-nums; }
 
+/* 日の内訳の見出し (日付 + Edit) */
+.period-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 2px 4px 12px;
+}
+.period-head h3 { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 #day-detail { scroll-margin-top: 56px; }
 
 /* ---- グラフ (History の棒 / Analytics の折れ線) ----
@@ -291,10 +196,17 @@ li:not(.off) .checkmark::after {
 .bar { fill: var(--text); }
 .bar-zero { stroke: var(--text2); stroke-width: 1; }
 .bar-th { stroke: var(--text2); stroke-width: 1; stroke-dasharray: 2 3; opacity: 0.6; }
+/* 棒を押す範囲 (見えない)。その日の枠の高さいっぱい */
+.bar-hit { fill: transparent; pointer-events: all; cursor: pointer; }
+.bar-hit:active { fill: var(--press); }
 .ch-line { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .ch-zero { stroke: var(--text2); stroke-width: 1; stroke-dasharray: 2 3; }
 .ch-band { fill: var(--band); }
 .ch-dot { fill: var(--text); }
+/* 指でなぞったときの縦線と点。横の動きはグラフが受け、縦はページのスクロールに任せる */
+.chart.scrub { touch-action: pan-y; cursor: crosshair; }
+.ch-guide { stroke: var(--text2); stroke-width: 1; }
+.ch-cursor { fill: var(--card); stroke: var(--text); stroke-width: 1.5; }
 .ch-x {
   display: flex; justify-content: space-between;
   font-size: 10px; color: var(--text2); font-variant-numeric: tabular-nums;
@@ -302,17 +214,15 @@ li:not(.off) .checkmark::after {
 }
 .ch-legend { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text2); margin-top: 10px; }
 .ch-legend i { width: 12px; height: 10px; border-radius: 2px; background: var(--band); border: 0.5px solid var(--border); }
+/* P&L の見出し。なぞっている間は右側にその日の日付が出る */
+.pl-head { display: flex; justify-content: space-between; align-items: baseline; }
+.pl-when { font-size: 13px; font-weight: 400; color: var(--text2); font-variant-numeric: tabular-nums; }
 .pl-total {
   font-size: 28px; font-weight: 600; letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums; margin: -2px 0 12px;
 }
-.detail-food li { display: flex; align-items: center; gap: 8px; font-size: 14px; padding: 4px 0; }
-.detail-food .mark { font-size: 12px; width: 16px; text-align: center; }
-.detail-food li.off { color: var(--text2); }
 
-.empty { font-size: 13px; color: var(--text2); padding: 4px 0; }
-
-/* ---- sheets ---- */
+/* ---- 設定 ---- */
 .sheet {
   position: fixed; inset: 0; z-index: 20;
   background: var(--bg);
@@ -329,34 +239,15 @@ li:not(.off) .checkmark::after {
 .sheet-header h2 { font-size: 16px; font-weight: 600; }
 .text-btn { font-size: 15px; color: var(--text2); min-width: 64px; text-align: center; }
 .text-btn.strong { color: var(--text); font-weight: 600; }
-.text-btn:disabled { opacity: 0.35; }
 
 .sheet-body { padding: 4px 16px; max-width: 560px; margin: 0 auto; }
 .form-group { background: var(--card); border-radius: 16px; padding: 6px 16px 14px; margin-bottom: 14px; }
-.form-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 8px 0; border-bottom: 0.5px solid var(--border);
+.pill-btn {
+  display: block; width: 100%; margin-top: 8px; text-align: center;
+  font-size: 14px; padding: 7px 16px;
+  border: 0.5px solid var(--border); border-radius: 10px;
 }
-.form-row:last-child { border-bottom: none; }
-.form-row label { font-size: 15px; color: var(--text); flex-shrink: 0; }
-.form-row input {
-  flex: 1; min-width: 0; text-align: right; font-size: 17px;
-  background: none; border: none; outline: none;
-  font-variant-numeric: tabular-nums;
-}
-.recent-list li {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 10px 0; font-size: 15px;
-  border-bottom: 0.5px solid var(--border);
-}
-.recent-list li:last-child { border-bottom: none; }
-.recent-list .pfc-mini { font-size: 12px; color: var(--text2); }
-.recent-list li:active { background: var(--press); }
-
-.extra-row { cursor: pointer; }
-.extra-row:active { background: var(--press); }
-.extra-edit { border-bottom: 0.5px solid var(--border); padding-bottom: 6px; }
-.extra-edit:last-child { border-bottom: none; }
-.extra-actions { display: flex; align-items: center; gap: 8px; padding: 10px 0 4px; }
-.extra-actions .spacer { flex: 1; }
-
+.pill-btn:active { background: var(--press); }
+/* 最後にバックアップした日。30日を超えたら (一度もなければ) 文字を強くする */
+.backup-status { font-size: 13px; color: var(--text2); font-variant-numeric: tabular-nums; }
+.backup-status.stale { color: var(--text); font-weight: 600; }

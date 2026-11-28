@@ -1,20 +1,16 @@
 'use strict';
 
-/* UI 層: 描画とイベント。データの規則は Store に任せる。 */
+/* UI 層: 描画とイベント。データの規則は Store に任せる。
+   画面は Today (記録) / History (各期間に何があったか) / Analytics (直近の推移) の3つ。
+   表示はすべて英語 (2026-11-28 に統一)。色で情報を伝えない (正負は記号と上下で表す)。 */
 (() => {
   const $ = (sel) => document.querySelector(sel);
-  // 表示はすべて英語 (2026-11-28 に統一)
+
   const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const WD_LETTER = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const MONTH = ['January', 'February', 'March', 'April', 'May', 'June',
     'July', 'August', 'September', 'October', 'November', 'December'];
-
-  /* 2026-12 からの試運用: Trade だけを表示する (2026-11-28)。
-     Food / Training はデータもコードも残したまま、画面だけ隠している。
-     試運用をやめる判断になったら、ここを false に戻すだけで
-     2026年7〜11月の食事・トレーニングの記録ごと元の3カード構成に戻る。 */
-  const TRIAL_TRADE_ONLY = true;
 
   let currentTab = 'today';
   let currentDayKey = Store.todayKey();
@@ -50,11 +46,18 @@
     const a = Math.abs(v);
     return sign(v) + (a >= 1e6 ? (a / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : Math.round(a / 1000) + 'K');
   };
-  // 「3セット × 15回」/ 1セット物は「20分」だけ。
-  // schedules は importJSON で任意の値を入れられるため、HTML に出す前にエスケープする
-  const targetText = (item) => item.sets > 1
-    ? `${item.sets}セット × ${esc(item.detail)}`
-    : esc(item.detail || '');
+
+  /* ================= トップバー ================= */
+
+  function updateTopbar() {
+    const onToday = currentTab === 'today';
+    $('#day-prev').hidden = !onToday;
+    $('#day-next').hidden = !onToday;
+    $('#day-next').disabled = currentDayKey >= Store.todayKey();
+    $('#btn-today-back').hidden = !onToday || currentDayKey === Store.todayKey();
+    $('#topbar-title').textContent = onToday ? titleFor(currentDayKey)
+      : currentTab === 'history' ? 'History' : 'Analytics';
+  }
 
   /* ================= Today ================= */
 
@@ -62,26 +65,23 @@
     const day = Store.ensureDay(currentDayKey);
     updateTopbar();
     setDockCtrl(''); // Today に操作系は無い (ドックはタブバーだけ)
-    renderTradeInputs(day);
-    if (TRIAL_TRADE_ONLY) return;
-    renderPFC(day);
-    renderFoodLists(day);
-    renderTraining(day);
+    for (const field of ['stock', 'future']) {
+      const value = day.trade[field];
+      $('#in-' + field).value = value === 0 ? '' : fmtNum(value);
+      setSign($('#sign-' + field), value < 0);
+    }
+    renderTodayTotal(day);
   }
 
-  /* ---- 日付ナビゲーション (過去日の入力) ---- */
-  function updateTopbar() {
-    const onToday = currentTab === 'today';
-    $('#day-prev').hidden = !onToday;
-    $('#day-next').hidden = !onToday;
-    $('#day-next').disabled = currentDayKey >= Store.todayKey();
-    $('#btn-today-back').hidden = !onToday || currentDayKey === Store.todayKey();
-    // 達成した日は日付の横に点が灯る
-    const dot = !TRIAL_TRADE_ONLY && Store.isDayComplete(currentDayKey)
-      ? '<span class="day-dot" role="img" aria-label="Done"></span>' : '';
-    $('#topbar-title').innerHTML = onToday ? esc(titleFor(currentDayKey)) + dot
-      : currentTab === 'history' ? 'History' : 'Analytics';
+  // 今日の合計。判定も帯も出さない (ルールは体に染み付いたので画面に出す必要がない)。
+  // 未記録の日は控えめな字にして「まだ入れていない」が一目で分かるようにする
+  function renderTodayTotal(day) {
+    const el = $('#today-total');
+    el.classList.toggle('empty', day.trade.stock === 0 && day.trade.future === 0);
+    el.textContent = yen(day.trade.stock + day.trade.future);
   }
+
+  /* ---- 日付の移動 (過去日の入力) ---- */
   function goToDay(key) {
     currentDayKey = key;
     renderToday();
@@ -94,63 +94,7 @@
   });
   $('#btn-today-back').addEventListener('click', () => goToDay(Store.todayKey()));
 
-  /* ---- Trade ---- */
-  function renderTradeInputs(day) {
-    // 描画時点の保存値は打ち終わった値とみなし、高値/安値に確定反映する
-    Store.commitTradeWatermark(day);
-    for (const field of ['stock', 'future']) {
-      const value = day.trade[field];
-      const input = $('#in-' + field);
-      input.value = value === 0 ? '' : fmtNum(value);
-      setSign($('#sign-' + field), value < 0);
-    }
-    renderTodayTotal(day);
-    renderTradeMode(day);
-  }
-
-  // 今日の合計。判定も帯も出さない (ルールは体に染み付いたので画面に出す必要がない)。
-  // 未記録の日は控えめな字にして「まだ入れていない」が一目で分かるようにする
-  function renderTodayTotal(day) {
-    const total = day.trade.stock + day.trade.future;
-    const recorded = day.trade.stock !== 0 || day.trade.future !== 0;
-    const el = $('#today-total');
-    el.classList.toggle('empty', !recorded);
-    el.innerHTML = `<span class="v">${yen(total)}</span>`;
-  }
-
-  // 高値/安値の確定は入力が止まってから行う。キー入力ごとに確定すると
-  // 桁の打ち間違い (−5,000 のつもりが −50,000 等) がその日のモードとして
-  // 焼き付いてしまうため。帯の表示自体は tradeMode が現在値も織り込むので即応する
-  let watermarkTimer = null;
-  function scheduleWatermarkCommit(dayKey) {
-    clearTimeout(watermarkTimer);
-    watermarkTimer = setTimeout(() => Store.commitTradeWatermark(Store.ensureDay(dayKey)), 3000);
-  }
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') {
-      clearTimeout(watermarkTimer);
-      Store.commitTradeWatermark(Store.ensureDay(currentDayKey));
-    }
-  });
-
-  // 損益連動のモード帯とルール一覧。判定は Store.tradeMode (保存しない・毎回導出)
-  function renderTradeMode(day) {
-    const { total, rule } = Store.tradeMode(day);
-    const strip = $('#trade-mode');
-    strip.className = 'trade-mode ' + (rule ? rule.level : 'normal');
-    strip.innerHTML =
-      `<span class="tm-label">${esc(rule ? rule.label : '通常')}</span>` +
-      `<span class="tm-total">${yen(total)}</span>`;
-
-    // ルール一覧 (閾値順の固定3行)。発動中の行のみ強調
-    $('#trade-rules').innerHTML = ['loss-stop', 'protect', 'profit-stop'].map((id) => {
-      const r = Store.TRADE_RULES.find((x) => x.id === id);
-      const active = rule && rule.id === id;
-      return `<div class="rule-row${active ? ' active' : ''}">` +
-        `<span class="l">${esc(r.cond)}</span>` +
-        `<span class="v">${esc(r.label)}</span></div>`;
-    }).join('');
-  }
+  /* ---- 入力。打った瞬間に保存する (保存ボタンは置かない) ---- */
   function setSign(btn, minus) {
     btn.textContent = minus ? '−' : '+';
     btn.classList.toggle('minus', minus);
@@ -161,16 +105,14 @@
     const apply = () => {
       const digits = input.value.replace(/[^0-9]/g, '');
       const magnitude = digits ? parseInt(digits, 10) : 0;
-      const minus = signBtn.classList.contains('minus');
       const day = Store.ensureDay(currentDayKey);
-      day.trade[field] = minus ? -magnitude : magnitude;
+      day.trade[field] = signBtn.classList.contains('minus') ? -magnitude : magnitude;
       Store.save();
       input.value = digits ? fmtNum(magnitude) : '';
-      renderTodayTotal(day); // 記録した瞬間に合計を更新
-      renderTradeMode(day);
-      scheduleWatermarkCommit(currentDayKey); // 高値/安値は入力が止まってから確定
+      renderTodayTotal(day);
     };
     input.addEventListener('input', apply);
+    // iOS の数字キーボードにはマイナスが無いので、符号はボタンで切り替える
     signBtn.addEventListener('click', () => {
       setSign(signBtn, !signBtn.classList.contains('minus'));
       apply();
@@ -178,168 +120,6 @@
   }
   bindTrade('stock');
   bindTrade('future');
-
-  /* ---- Food ---- */
-  function renderPFC(day) {
-    const t = Store.pfcTotals(day);
-    const s = Store.state.settings;
-    // 幅は HTML の style 属性ではなく描画後に CSSOM で指定する。
-    // style 属性を使わないことで CSP の style-src を 'unsafe-inline' なしで厳格化できる
-    const bar = (label, cur, target) =>
-      `<div class="pfc"><div class="pfc-head"><b>${label}</b><span>${Math.round(cur)} / ${target}</span></div><div class="pfc-track"><div class="pfc-fill"></div></div></div>`;
-    const host = $('#pfc-bars');
-    host.innerHTML = bar('P', t.p, s.proteinTarget) + bar('F', t.f, s.fatTarget) + bar('C', t.c, s.carbTarget);
-    const widths = [
-      [t.p, s.proteinTarget], [t.f, s.fatTarget], [t.c, s.carbTarget],
-    ].map(([cur, target]) => Math.min(cur / Math.max(target, 1), 1) * 100);
-    host.querySelectorAll('.pfc-fill').forEach((el, i) => { el.style.width = widths[i] + '%'; });
-  }
-
-  function renderFoodLists(day) {
-    const entries = Object.entries(day.food)
-      .map(([id, qty]) => ({ template: Store.template(id), qty, id }))
-      .filter((e) => e.template)
-      .sort((a, b) => a.template.sortOrder - b.template.sortOrder);
-
-    const row = (e) => {
-      // 食材名・分量はユーザーの自由入力。HTML に差し込む前に必ずエスケープする
-      const name = esc(e.template.name);
-      const unit = e.template.unit
-        ? `<span class="food-unit">${esc(e.template.unit)}</span>` : '';
-      const stepper = e.qty > 0
-        ? `<span class="qty-ctl">` +
-          `<button class="qty-btn" data-id="${esc(e.id)}" data-q="-1" aria-label="${name}を減らす">−</button>` +
-          `<span class="qty-val">×${e.qty}</span>` +
-          `<button class="qty-btn" data-id="${esc(e.id)}" data-q="1" aria-label="${name}を増やす">＋</button>` +
-          `</span>`
-        : '';
-      return `<li data-id="${esc(e.id)}" class="${e.qty > 0 ? '' : 'off'}" role="checkbox" aria-checked="${e.qty > 0}" aria-label="${name}">` +
-        `<span class="checkmark"></span><span class="food-name">${name}${unit}</span>${stepper}</li>`;
-    };
-
-    $('#food-list').innerHTML = entries.map(row).join('');
-  }
-
-  function bindFoodList(sel) {
-    $(sel).addEventListener('click', (ev) => {
-      const day = Store.ensureDay(currentDayKey);
-      const qbtn = ev.target.closest('.qty-btn');
-      if (qbtn) {
-        // 個数の増減 (×1〜×9)。×1 で − を押したらチェック解除
-        const id = qbtn.dataset.id;
-        const next = (day.food[id] || 1) + Number(qbtn.dataset.q);
-        day.food[id] = next <= 0 ? 0 : Math.min(9, next);
-      } else {
-        const li = ev.target.closest('li[data-id]');
-        if (!li) return;
-        day.food[li.dataset.id] = day.food[li.dataset.id] > 0 ? 0 : 1;
-      }
-      Store.save();
-      renderPFC(day);
-      renderFoodLists(day);
-      updateTopbar();
-    });
-  }
-  bindFoodList('#food-list');
-
-  /* ---- Training (1日複数種目) ---- */
-  function renderTraining(day) {
-    const body = $('#training-body');
-    const schedule = Store.scheduleFor(currentDayKey);
-    if (!schedule || !schedule.items.length || !day.training) {
-      body.innerHTML = '<p class="tr-rest">今日は休みの日です</p>';
-      return;
-    }
-    const done = day.training.done;
-    const row = (item) => {
-      const n = done[item.id] || 0;
-      const name = esc(item.name);
-      const boxes = Array.from({ length: item.sets }, (_, i) =>
-        `<button class="tr-box ${i < n ? 'done' : ''}" data-item="${esc(item.id)}" data-i="${i}" aria-label="${name} セット${i + 1}" aria-pressed="${i < n}"></button>`
-      ).join('');
-      const target = targetText(item);
-      return `<div class="tr-item">` +
-        `<div><span class="tr-name">${name}</span>${target ? `<span class="tr-target">${target}</span>` : ''}</div>` +
-        `<div class="tr-sets">${boxes}<span class="tr-count">${n} / ${item.sets}</span></div>` +
-        `</div>`;
-    };
-    // 毎日やる項目 (required) は曜日メニューと分けて出す。
-    // 混ぜると anyOne の「どちらか1つで達成」が必須項目にも掛かって見えてしまう
-    const daily = schedule.items.filter((i) => i.required);
-    const menu = schedule.items.filter((i) => !i.required);
-
-    let html = '';
-    if (menu.length) {
-      if (schedule.label) html += `<p class="tr-menu-label">${esc(schedule.label)}</p>`;
-      if (schedule.anyOne) html += '<p class="tr-hint">どちらか1つで達成</p>';
-      html += menu.map(row).join('');
-    }
-    if (daily.length) {
-      html += `<p class="mini-label">毎日</p>` + daily.map(row).join('');
-    }
-    body.innerHTML = html;
-  }
-  $('#training-body').addEventListener('click', (ev) => {
-    const box = ev.target.closest('.tr-box');
-    if (!box) return;
-    const i = Number(box.dataset.i);
-    const itemId = box.dataset.item;
-    const day = Store.ensureDay(currentDayKey);
-    const current = day.training.done[itemId] || 0;
-    day.training.done[itemId] = i < current ? i : i + 1;
-    Store.save();
-    renderTraining(day);
-    updateTopbar();
-  });
-
-  /* ---- 追加食材シート ---- */
-  const sheetAdd = $('#sheet-addfood');
-  // 登録済み食材の一覧。名前欄の入力でそのまま絞り込む (専用の検索窓は持たない)
-  function renderRecentList() {
-    const all = Store.recentTemplates();
-    const query = $('#af-name').value.trim();
-    const shown = query ? all.filter((t) => t.name.includes(query)) : all;
-    $('#af-recent-wrap').hidden = all.length === 0;
-    $('#af-recent').innerHTML = shown.map((t) => {
-      const unit = t.unit ? ` <span class="food-unit">${esc(t.unit)}</span>` : '';
-      return `<li data-id="${t.id}">${esc(t.name)}${unit}<span class="pfc-mini">P${t.p} F${t.f} C${t.c}</span></li>`;
-    }).join('');
-  }
-  $('#btn-addfood').addEventListener('click', () => {
-    for (const id of ['#af-name', '#af-unit', '#af-p', '#af-f', '#af-c']) $(id).value = '';
-    $('#addfood-save').disabled = true;
-    renderRecentList();
-    sheetAdd.hidden = false;
-  });
-  $('#af-name').addEventListener('input', () => {
-    $('#addfood-save').disabled = $('#af-name').value.trim() === '';
-    renderRecentList();
-  });
-  $('#addfood-cancel').addEventListener('click', () => { sheetAdd.hidden = true; });
-  $('#addfood-save').addEventListener('click', () => {
-    const num = (sel) => {
-      const v = parseFloat($(sel).value.replace(/[^0-9.]/g, ''));
-      return Number.isFinite(v) ? v : 0;
-    };
-    const t = Store.addTemplate(
-      $('#af-name').value.trim(), $('#af-unit').value.trim(),
-      num('#af-p'), num('#af-f'), num('#af-c'));
-    addToToday(t.id);
-  });
-  $('#af-recent').addEventListener('click', (ev) => {
-    const li = ev.target.closest('li[data-id]');
-    if (li) addToToday(li.dataset.id);
-  });
-  function addToToday(templateId) {
-    const day = Store.ensureDay(currentDayKey);
-    // すでにある食材をもう一度追加したら個数 +1
-    day.food[templateId] = Math.min(9, (day.food[templateId] || 0) + 1);
-    const t = Store.template(templateId);
-    if (t) t.lastUsedAt = Date.now();
-    Store.save();
-    sheetAdd.hidden = true;
-    renderToday();
-  }
 
   /* ================= 画面下の操作ドック ================= */
 
@@ -413,8 +193,7 @@
     $('#history-body').innerHTML = daily
       ? calendarHTML(iv)
       : `<section class="card"><div id="bars"></div></section>` +
-        `<section class="card" id="stats-card">${tradeStatsHTML(Store.keysIn(iv.start, iv.end))}</section>` +
-        foodTrainingHTML(iv);
+        `<section class="card" id="stats-card">${tradeStatsHTML(Store.keysIn(iv.start, iv.end))}</section>`;
     // 次の期間が今日より先なら › を押せなくする (Today の日付送りと同じ扱い)
     const next = scopeInterval(historyScope, offsets[historyScope] + 1);
     setDockCtrl(
@@ -444,29 +223,14 @@
       sumRow('Profit factor', s.pf === null ? '—' : s.pf.toFixed(2));
   }
 
-  // 試運用中 (TRIAL_TRADE_ONLY) は出さない。戻したときのために残している
-  function foodTrainingHTML(iv) {
-    if (TRIAL_TRADE_ONLY) return '';
-    const keys = Store.keysIn(iv.start, iv.end);
-    const rates = Store.foodRates(keys);
-    const training = Store.trainingSummary(keys);
-    return `<section class="card"><h2 class="card-title">Food</h2>` +
-        (rates
-          ? sumRow('Protein', pct(rates.p)) + sumRow('Fat', pct(rates.f)) + sumRow('Carb', pct(rates.c))
-          : '<p class="empty">No records</p>') +
-      `</section>` +
-      `<section class="card"><h2 class="card-title">Training</h2>` +
-        sumRow('Completed', `${training.completed} / ${training.scheduled} day${training.scheduled === 1 ? '' : 's'}`) +
-      `</section>`;
-  }
-
   /* ---- 棒グラフ ---- */
 
-  // 棒の元データ。週は平日の5本、月は1日1本 (取引のない日は空き)、年は1か月1本 (月の合計)
+  // 棒の元データ。週は平日の5本、月は1日1本 (取引のない日は空き)、年は1か月1本 (月の合計)。
+  // keys は棒を押したときの行き先 (日なら 'YYYY-MM-DD'、月なら 'YYYY-MM')
   function barData(iv) {
     if (historyScope === 'yearly') {
       const y = iv.start.getFullYear();
-      const vals = [];
+      const vals = [], keys = [];
       for (let m = 0; m < 12; m++) {
         let sum = 0, any = false;
         for (const key of Store.keysIn(new Date(y, m, 1), new Date(y, m + 1, 1))) {
@@ -474,9 +238,10 @@
           if (Store.dayTraded(day, currentInst)) { any = true; sum += Store.dayValue(day, currentInst); }
         }
         vals.push(any ? sum : null);
+        keys.push(`${y}-${String(m + 1).padStart(2, '0')}`);
       }
       // 月は数字 (頭文字だと J・M・A が重なる)。閾値は1日あたりの規則なので、月の合計には引かない
-      return { vals, labels: vals.map((_, m) => String(m + 1)), th: 0 };
+      return { vals, keys, labels: keys.map((_, m) => String(m + 1)), th: 0 };
     }
     let keys = Store.keysIn(iv.start, iv.end);
     // 週は平日の5本だけ (土日は取引がないので枠もいらない)
@@ -486,6 +251,7 @@
         const day = Store.state.days[k];
         return Store.dayTraded(day, currentInst) ? Store.dayValue(day, currentInst) : null;
       }),
+      keys,
       // 週は曜日の頭文字、月は 1・8・15・22・29 日だけ数字
       labels: keys.map((k) => {
         const d = Store.parseKey(k);
@@ -548,8 +314,36 @@
     if (!nums.length) {
       parts.push(`<text class="ch-label" x="${(padL + iw / 2).toFixed(1)}" y="${(y(0) - 8).toFixed(1)}" text-anchor="middle">No trades</text>`);
     }
+    // 押せる範囲は棒の太さではなく、その日 (月) の枠の高さいっぱい。細い棒でも押しやすくする
+    b.vals.forEach((v, i) => {
+      if (v === null) return;
+      parts.push(`<rect class="bar-hit" x="${(padL + slot * i).toFixed(1)}" y="0" width="${slot.toFixed(1)}" height="${H}" ` +
+        `data-bar="${b.keys[i]}"></rect>`);
+    });
     return `<svg class="chart" width="${width}" height="${H}" viewBox="0 0 ${width} ${H}" role="img" ` +
       `aria-label="P&amp;L by ${historyScope === 'yearly' ? 'month' : 'day'}">${parts.join('')}</svg>`;
+  }
+
+  // 棒を押すと一段細かい表示へ移る。
+  // 週・月の棒 → その日 (Day のカレンダーで選んだ状態。下に Stock / Future の内訳)
+  // 年の棒 → その月 (Month)
+  // 元の週・年へは下の期間タブで戻れる (戻り先の期間は変わっていない)
+  function drillDown(key) {
+    const now = new Date();
+    const monthOffset = (y, m) => (y - now.getFullYear()) * 12 + (m - now.getMonth());
+    if (key.length === 7) {
+      const [y, m] = key.split('-').map(Number);
+      offsets.monthly = monthOffset(y, m - 1);
+      historyScope = 'monthly';
+      renderHistory();
+      return;
+    }
+    const d = Store.parseKey(key);
+    offsets.daily = monthOffset(d.getFullYear(), d.getMonth());
+    historyScope = 'daily';
+    selectedCalKey = key;
+    renderHistory();
+    document.getElementById('day-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   /* ---- 日 (カレンダー) ---- */
@@ -575,36 +369,21 @@
     const day = Store.state.days[key];
     const editBtn = key <= Store.todayKey()
       ? `<button class="text-btn-sm" data-edit-day="${key}">Edit</button>` : '';
-    let html = `<div class="period-head" id="day-detail"><h3>${titleFor(key)}</h3>${editBtn}</div>`;
-    const traded = day && (day.trade.stock !== 0 || day.trade.future !== 0);
-    html += traded
-      ? `<section class="card">` +
-          sumRow('Stock', yen(day.trade.stock)) +
-          sumRow('Future', yen(day.trade.future)) + '<hr class="sep">' +
-          sumRow('Total', yen(day.trade.stock + day.trade.future), true) +
-        `</section>`
-      : '<section class="card"><p class="empty">No trades</p></section>';
-    if (TRIAL_TRADE_ONLY || !day) return html;
-
-    const items = Object.entries(day.food)
-      .map(([id, qty]) => ({ t: Store.template(id), qty }))
-      .filter((e) => e.t)
-      .sort((a, b) => a.t.sortOrder - b.t.sortOrder)
-      .map((e) => `<li class="${e.qty > 0 ? '' : 'off'}"><span class="mark">${e.qty > 0 ? '✓' : '−'}</span>${esc(e.t.name)}${e.qty > 1 ? ` ×${e.qty}` : ''}</li>`)
-      .join('');
-    html += `<section class="card"><h2 class="card-title">Food</h2><ul class="detail-food">${items || '<p class="empty">No records</p>'}</ul></section>`;
-
-    const schedule = Store.scheduleFor(key);
-    const trainingRows = (schedule && schedule.items.length && day.training)
-      ? schedule.items.map((item) =>
-          `<div class="sum-row"><span class="l">${esc(item.name)}</span><span class="v">${day.training.done[item.id] || 0} / ${item.sets}</span></div>`
-        ).join('')
-      : '<p class="empty">No records</p>';
-    html += `<section class="card"><h2 class="card-title">Training${schedule && schedule.label ? ` (${esc(schedule.label)})` : ''}</h2>${trainingRows}</section>`;
-    return html;
+    const head = `<div class="period-head" id="day-detail"><h3>${titleFor(key)}</h3>${editBtn}</div>`;
+    if (!Store.dayTraded(day, 'all')) return head + '<section class="card"><p class="empty">No trades</p></section>';
+    return head + `<section class="card">` +
+      sumRow('Stock', yen(day.trade.stock)) +
+      sumRow('Future', yen(day.trade.future)) + '<hr class="sep">' +
+      sumRow('Total', yen(day.trade.stock + day.trade.future), true) +
+      `</section>`;
   }
 
   $('#history-body').addEventListener('click', (ev) => {
+    const bar = ev.target.closest('[data-bar]');
+    if (bar) {
+      drillDown(bar.dataset.bar);
+      return;
+    }
     const edit = ev.target.closest('[data-edit-day]');
     if (edit) {
       currentDayKey = edit.dataset.editDay;
@@ -640,27 +419,36 @@
     return Store.keysIn(start, Store.addDays(today, 1));
   }
 
-  // 累積損益の折れ線。横軸は取引日 (休場日で線が平らに伸び、横ばいが長く見えないように)。
-  // 最大ドローダウンの区間に薄い帯を敷く。色は使わない
-  function lineSVG(a, width) {
-    const series = a.series;
-    if (series.length < 2) return '<p class="empty">No trades in this period</p>';
+  // 折れ線の座標。描画と、指でなぞったときの位置合わせの両方で使う
+  function lineGeometry(a, width) {
+    const n = a.series.length;
+    if (n < 2) return null;
     const H = 168, padL = 44, padR = 8, padT = 8, padB = 8;
-    const vals = series.map((p) => p.cum);
+    const vals = a.series.map((p) => p.cum);
     let max = Math.max(0, ...vals);
     const min = Math.min(0, ...vals);
     if (max === min) max = min + 1;
-    const iw = width - padL - padR, ih = H - padT - padB, n = series.length;
-    const x = (i) => padL + iw * i / (n - 1);
-    const y = (v) => padT + ih * (max - v) / (max - min);
+    const iw = width - padL - padR, ih = H - padT - padB;
+    return {
+      width, H, padL, padR, padT, padB, iw, ih, n, max, min,
+      x: (i) => padL + iw * i / (n - 1),
+      y: (v) => padT + ih * (max - v) / (max - min),
+    };
+  }
+
+  // 累積損益の折れ線。横軸は取引日 (休場日で線が平らに伸び、横ばいが長く見えないように)。
+  // 最大ドローダウンの区間に薄い帯を敷く。色は使わない
+  function lineSVG(a, g) {
+    if (!g) return '<p class="empty">No trades in this period</p>';
+    const { width, H, padL, padR, padT, padB, ih, n, max, min, x, y } = g;
     const parts = [];
     if (a.dd.amount > 0) {
       parts.push(`<rect class="ch-band" x="${x(a.dd.from).toFixed(1)}" y="${padT}" ` +
         `width="${Math.max(2, x(a.dd.to) - x(a.dd.from)).toFixed(1)}" height="${ih}"></rect>`);
     }
     parts.push(`<line class="ch-zero" x1="${padL}" x2="${width - padR}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}"></line>`);
-    parts.push(`<path class="ch-line" d="${series.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p.cum).toFixed(1)}`).join(' ')}"></path>`);
-    parts.push(`<circle class="ch-dot" cx="${x(n - 1).toFixed(1)}" cy="${y(series[n - 1].cum).toFixed(1)}" r="3"></circle>`);
+    parts.push(`<path class="ch-line" d="${a.series.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p.cum).toFixed(1)}`).join(' ')}"></path>`);
+    parts.push(`<circle class="ch-dot" cx="${x(n - 1).toFixed(1)}" cy="${y(a.series[n - 1].cum).toFixed(1)}" r="3"></circle>`);
     // 縦軸の目盛りは「最高値・0・最安値」の3つだけ。0 に近すぎるものは重なるので省く
     const ticks = [0];
     if (max > 0 && y(0) - y(max) > 14) ticks.push(max);
@@ -668,8 +456,45 @@
     for (const t of ticks) {
       parts.push(`<text class="ch-label" x="${padL - 8}" y="${(y(t) + 3.5).toFixed(1)}" text-anchor="end">${kfmt(t)}</text>`);
     }
-    return `<svg class="chart" width="${width}" height="${H}" viewBox="0 0 ${width} ${H}" role="img" ` +
+    // 指でなぞったときの縦線と点 (ふだんは隠しておく)
+    parts.push(`<line class="ch-guide" x1="0" x2="0" y1="${padT}" y2="${H - padB}" visibility="hidden"></line>`);
+    parts.push(`<circle class="ch-cursor" cx="0" cy="0" r="4" visibility="hidden"></circle>`);
+    return `<svg class="chart scrub" width="${width}" height="${H}" viewBox="0 0 ${width} ${H}" role="img" ` +
       `aria-label="Cumulative P&amp;L">${parts.join('')}</svg>`;
+  }
+
+  // 折れ線を指でなぞると、その日の残高と日付を上の合計の位置に出す (指を離すと元に戻る)。
+  // 縦のスクロールは妨げない (CSS の touch-action: pan-y)
+  function bindScrub(svg, a, g) {
+    const guide = svg.querySelector('.ch-guide');
+    const cursor = svg.querySelector('.ch-cursor');
+    const totalEl = $('#pl-total');
+    const whenEl = $('#pl-when');
+    const show = (clientX) => {
+      const px = clientX - svg.getBoundingClientRect().left;
+      const i = Math.max(0, Math.min(g.n - 1, Math.round((px - g.padL) / g.iw * (g.n - 1))));
+      const p = a.series[i];
+      const x = g.x(i).toFixed(1);
+      guide.setAttribute('x1', x);
+      guide.setAttribute('x2', x);
+      guide.setAttribute('visibility', 'visible');
+      cursor.setAttribute('cx', x);
+      cursor.setAttribute('cy', g.y(p.cum).toFixed(1));
+      cursor.setAttribute('visibility', 'visible');
+      totalEl.textContent = yen(p.cum);
+      whenEl.textContent = md(p.key);
+    };
+    const hide = () => {
+      guide.setAttribute('visibility', 'hidden');
+      cursor.setAttribute('visibility', 'hidden');
+      totalEl.textContent = yen(a.total);
+      whenEl.textContent = '';
+    };
+    svg.addEventListener('pointerdown', (ev) => show(ev.clientX));
+    svg.addEventListener('pointermove', (ev) => {
+      if (ev.pointerType === 'mouse' || ev.buttons) show(ev.clientX);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) svg.addEventListener(type, hide);
   }
 
   function renderAnalytics() {
@@ -680,8 +505,8 @@
     const none = a.series.length < 2; // この期間に取引が1日もない
     const lastKey = a.series[a.series.length - 1].key;
     $('#analytics-body').innerHTML =
-      `<section class="card"><h2 class="card-title">P&amp;L</h2>` +
-        `<p class="pl-total">${yen(a.total)}</p>` +
+      `<section class="card"><h2 class="card-title pl-head">P&amp;L<span class="pl-when" id="pl-when"></span></h2>` +
+        `<p class="pl-total" id="pl-total">${yen(a.total)}</p>` +
         `<div class="chart-host" id="line-chart"></div>` +
         (none ? '' : `<div class="ch-x"><span>${md(keys[0])}</span><span>${md(lastKey)}</span></div>`) +
         (a.dd.amount > 0 ? '<p class="ch-legend"><i></i>Max drawdown period</p>' : '') +
@@ -705,93 +530,36 @@
       `</section>`;
     setDockCtrl(segHTML('Range', ['m1', 'm3', 'all'], RANGE_LABEL, analyticsRange, 'range') + instSegHTML());
     const host = $('#line-chart');
-    host.innerHTML = lineSVG(a, host.clientWidth);
+    const g = lineGeometry(a, host.clientWidth);
+    host.innerHTML = lineSVG(a, g);
+    if (g) bindScrub(host.querySelector('svg'), a, g);
   }
 
   /* ================= 設定 ================= */
 
   const sheetSettings = $('#sheet-settings');
-  $('#btn-settings').addEventListener('click', () => {
-    const s = Store.state.settings;
-    $('#set-p').value = s.proteinTarget;
-    $('#set-f').value = s.fatTarget;
-    $('#set-c').value = s.carbTarget;
-    editingExtraId = null;
-    if (!TRIAL_TRADE_ONLY) renderExtrasEditor();
-    sheetSettings.hidden = false;
-  });
 
-  /* ---- 追加食材の編集・削除 ---- */
-  let editingExtraId = null;
-
-  function renderExtrasEditor() {
-    const extras = Store.state.templates
-      .sort((a, b) => b.lastUsedAt - a.lastUsedAt);
-    $('#extras-group').hidden = extras.length === 0;
-    $('#extras-list').innerHTML = extras.map((t) => {
-      if (t.id === editingExtraId) {
-        return `<div class="extra-edit" data-id="${t.id}">` +
-          `<div class="form-row"><label>名前</label><input id="ee-name" type="text" value="${esc(t.name)}"></div>` +
-          `<div class="form-row"><label>分量</label><input id="ee-unit" type="text" value="${esc(t.unit)}" placeholder="1個 / 100g など"></div>` +
-          `<div class="form-row"><label>P (g)</label><input id="ee-p" type="text" inputmode="decimal" value="${t.p}"></div>` +
-          `<div class="form-row"><label>F (g)</label><input id="ee-f" type="text" inputmode="decimal" value="${t.f}"></div>` +
-          `<div class="form-row"><label>C (g)</label><input id="ee-c" type="text" inputmode="decimal" value="${t.c}"></div>` +
-          `<div class="extra-actions">` +
-          `<button class="text-btn-sm" data-ee="delete">削除</button>` +
-          `<span class="spacer"></span>` +
-          `<button class="text-btn-sm" data-ee="cancel">キャンセル</button>` +
-          `<button class="text-btn-sm strong" data-ee="save">保存</button>` +
-          `</div></div>`;
-      }
-      const unit = t.unit ? ` <span class="food-unit">${esc(t.unit)}</span>` : '';
-      return `<div class="form-row extra-row" data-id="${t.id}" role="button">` +
-        `<span>${esc(t.name)}${unit}</span>` +
-        `<span class="pfc-mini">P${t.p} F${t.f} C${t.c}</span></div>`;
-    }).join('');
-  }
-
-  $('#extras-list').addEventListener('click', (ev) => {
-    const action = ev.target.closest('[data-ee]');
-    if (action) {
-      const id = editingExtraId;
-      if (action.dataset.ee === 'save') {
-        const name = $('#ee-name').value.trim();
-        if (!name) return;
-        const num = (sel) => {
-          const v = parseFloat($(sel).value.replace(/[^0-9.]/g, ''));
-          return Number.isFinite(v) ? v : 0;
-        };
-        Store.updateTemplate(id, {
-          name, unit: $('#ee-unit').value.trim(),
-          p: num('#ee-p'), f: num('#ee-f'), c: num('#ee-c'),
-        });
-        editingExtraId = null;
-      } else if (action.dataset.ee === 'delete') {
-        if (!confirm('この食材を削除します。過去の記録からも消えます。よろしいですか?')) return;
-        Store.deleteTemplate(id);
-        editingExtraId = null;
-      } else {
-        editingExtraId = null;
-      }
-      renderExtrasEditor();
+  // 最後にバックアップを書き出した日。記録はこの端末の中にしかないので、
+  // 30日を超えたら (または一度も書き出していなければ) 文字を強くして気づけるようにする
+  function renderBackupStatus() {
+    const el = $('#backup-status');
+    const at = Store.lastBackupAt();
+    if (!at) {
+      el.textContent = 'Last backup: never';
+      el.classList.add('stale');
       return;
     }
-    const row = ev.target.closest('.extra-row[data-id]');
-    if (row) {
-      editingExtraId = row.dataset.id;
-      renderExtrasEditor();
-    }
+    const startOf = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+    const days = Math.round((startOf(Date.now()) - startOf(at)) / 86400000);
+    el.textContent = 'Last backup: ' + (days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`);
+    el.classList.toggle('stale', days > 30);
+  }
+
+  $('#btn-settings').addEventListener('click', () => {
+    renderBackupStatus();
+    sheetSettings.hidden = false;
   });
   $('#settings-done').addEventListener('click', () => {
-    const num = (sel, fallback) => {
-      const v = parseInt($(sel).value.replace(/[^0-9]/g, ''), 10);
-      return Number.isFinite(v) && v > 0 ? v : fallback;
-    };
-    const s = Store.state.settings;
-    s.proteinTarget = num('#set-p', s.proteinTarget);
-    s.fatTarget = num('#set-f', s.fatTarget);
-    s.carbTarget = num('#set-c', s.carbTarget);
-    Store.save();
     sheetSettings.hidden = true;
     render();
   });
@@ -804,8 +572,11 @@
     a.click();
     URL.revokeObjectURL(a.href);
   }
-  $('#btn-export-json').addEventListener('click', () =>
-    download(`day-backup-${Store.todayKey()}.json`, Store.exportJSON(), 'application/json'));
+  $('#btn-export-json').addEventListener('click', () => {
+    download(`day-backup-${Store.todayKey()}.json`, Store.exportJSON(), 'application/json');
+    Store.markBackup();
+    renderBackupStatus();
+  });
   $('#btn-export-csv').addEventListener('click', () =>
     download(`day-trade-${Store.todayKey()}.csv`, Store.exportCSV(), 'text/csv'));
   $('#btn-import-json').addEventListener('click', () => $('#import-file').click());
@@ -847,15 +618,6 @@
     else renderAnalytics();
   }
 
-  // 試運用中に隠す要素。要素自体は残しておき hidden を外すだけで戻せるようにする
-  if (TRIAL_TRADE_ONLY) {
-    for (const sel of ['#trade-mode', '#sep-rules', '#trade-rules', '#card-food', '#card-training',
-                       '#settings-pfc', '#extras-group']) {
-      const el = $(sel);
-      if (el) el.hidden = true;
-    }
-  }
-
   // 日付が変わっていたら新しい日へ移る (0時自動生成に相当)。
   // 過去日を編集中の場合はその日に留まる。
   let knownToday = Store.todayKey();
@@ -879,10 +641,10 @@
     if (ev.key === 'day-app-state-v1') location.reload();
   });
 
-  // 入力欄の外をタップしたらキーボードを閉じる (iOS の数字キーボードには完了ボタンがないため)
+  // 入力欄の外をタップしたらキーボードを閉じる (iOS の数字キーボードには完了ボタンがないため)。
+  // 行 (label) のどこを押しても入力欄に入るので、行の中のタップでは閉じない
   document.addEventListener('pointerdown', (ev) => {
     const active = document.activeElement;
-    // 行 (label) のどこを押しても入力欄に入るので、行の中のタップでは閉じない
     if (active && active.tagName === 'INPUT' && !ev.target.closest('input, .trade-row')) {
       active.blur();
     }
