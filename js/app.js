@@ -195,7 +195,11 @@
     // 週・月・年はグラフと集計を別のカードにする
     $('#history-body').innerHTML = daily
       ? calendarHTML(iv)
-      : `<section class="card"><div id="bars"></div></section>` +
+      : `<section class="card"><div id="bars"></div>` +
+        (currentInst === 'all'
+          ? '<p class="bar-legend" id="bar-legend"><span><i class="lg-s"></i>Stock</span><span><i class="lg-f"></i>Future</span></p>'
+          : '') +
+        `</section>` +
         `<section class="card" id="stats-card">${tradeStatsHTML(Store.keysIn(iv.start, iv.end))}</section>`;
     // 次の期間が今日より先なら › を押せなくする (Today の日付送りと同じ扱い)
     const next = scopeInterval(historyScope, offsets[historyScope] + 1);
@@ -229,23 +233,26 @@
   /* ---- 棒グラフ ---- */
 
   // 棒の元データ。週は平日の5本、月は1日1本 (取引のない日は空き)、年は1か月1本 (月の合計)。
+  // vals は選んでいる銘柄の損益、parts は株と先物の内訳 (All のときの塗り分けに使う)。
   // keys は棒を押したときの行き先 (日なら 'YYYY-MM-DD'、月なら 'YYYY-MM')
   function barData(iv) {
     if (historyScope === 'yearly') {
       const y = iv.start.getFullYear();
-      const vals = [], keys = [];
+      const vals = [], parts = [], keys = [];
       for (let m = 0; m < 12; m++) {
-        let sum = 0, any = false;
+        let sum = 0, any = false, s = 0, f = 0;
         for (const key of Store.keysIn(new Date(y, m, 1), new Date(y, m + 1, 1))) {
           const day = Store.state.days[key];
           if (Store.dayTraded(day, currentInst)) { any = true; sum += Store.dayValue(day, currentInst); }
+          if (day) { s += day.trade.stock; f += day.trade.future; }
         }
         vals.push(any ? sum : null);
+        parts.push({ s, f });
         keys.push(`${y}-${String(m + 1).padStart(2, '0')}`);
       }
       // 月は数字 (頭文字だと J・M・A が重なる)。1日あたりの閾値 (±50K/±100K) は月の合計には引かず、
       // 代わりに月の目安として +100万円 に点線を引く (2026-11-28 本人の指定)
-      return { vals, keys, labels: keys.map((_, m) => String(m + 1)), th: 0, goal: MONTHLY_GOAL };
+      return { vals, parts, keys, labels: keys.map((_, m) => String(m + 1)), th: 0, goal: MONTHLY_GOAL };
     }
     let keys = Store.keysIn(iv.start, iv.end);
     // 週は平日の5本だけ (土日は取引がないので枠もいらない)
@@ -254,6 +261,10 @@
       vals: keys.map((k) => {
         const day = Store.state.days[k];
         return Store.dayTraded(day, currentInst) ? Store.dayValue(day, currentInst) : null;
+      }),
+      parts: keys.map((k) => {
+        const day = Store.state.days[k];
+        return day ? { s: day.trade.stock, f: day.trade.future } : { s: 0, f: 0 };
       }),
       keys,
       // 週は曜日の頭文字、月は 1・8・15・22・29 日だけ数字
@@ -271,20 +282,29 @@
   function drawBars(iv) {
     const host = $('#bars');
     const top = $('#history-body').getBoundingClientRect().top + window.scrollY;
-    const rest = 32 + 14 + $('#stats-card').offsetHeight + 14 + 16; // カード内側の余白・カード間・画面下端
+    const legend = $('#bar-legend');
+    // カード内側の余白・凡例・カード間・画面下端
+    const rest = 32 + (legend ? legend.offsetHeight + 8 : 0) + 14 + $('#stats-card').offsetHeight + 14 + 16;
     const avail = window.innerHeight - ($('#dock').offsetHeight + 8) - top - rest;
     host.innerHTML = barSVG(barData(iv), host.clientWidth, Math.max(120, Math.min(300, Math.floor(avail))));
   }
 
-  // 正負は色ではなく、0 の線から上か下かで表す。点線は ( ) の閾値。
-  // 縦軸は閾値の線が必ず入る範囲にとるので、毎週同じ枠で「線を越えた日」を見比べられる。
-  // 取引のない期間も枠だけは描く (カードの高さが変わって画面が跳ねないように)
+  // 正負は色ではなく、0 の線から上か下かで表す。点線は ( ) の閾値の目安。
+  // 縦軸は点線が必ず入る範囲にとるので、毎週同じ枠で見比べられる。
+  // 取引のない期間も枠だけは描く (カードの高さが変わって画面が跳ねないように)。
+  // All のときは株 (白) と先物 (グレー) に塗り分ける。同じ向きのものは 0 から株 → 先物の順に積み、
+  // 向きが逆の日は上下に分かれる。そのため棒が点線を越えて見えても ( ) に入らない日がある
+  // (( ) は株と先物を合算した値で数える。逆に、数えた日の棒が点線に届かないことは無い)
   function barSVG(b, width, H) {
     const nums = b.vals.filter((v) => v !== null);
+    const split = currentInst === 'all';
+    const ext = split
+      ? b.parts.flatMap((p) => [Math.max(0, p.s) + Math.max(0, p.f), Math.min(0, p.s) + Math.min(0, p.f)])
+      : nums;
     const padL = 44, padR = 4, padT = 6, padB = 18;
     // 月の目安の線も必ず入る範囲にとる (届いていない月でも、線までの距離が見える)
-    let max = Math.max(0, b.th, b.goal || 0, ...nums);
-    const min = Math.min(0, -b.th, ...nums);
+    let max = Math.max(0, b.th, b.goal || 0, ...ext);
+    const min = Math.min(0, -b.th, ...ext);
     if (max === min) max = min + 1;
     const iw = width - padL - padR, ih = H - padT - padB, slot = iw / b.vals.length;
     const bw = Math.max(2, Math.min(20, slot * 0.6));
@@ -307,13 +327,24 @@
       if (max > (b.goal || 0) && y(b.goal || 0) - y(max) > 14) label(max);
       if (min < 0 && y(min) - y(0) > 14) label(min);
     }
+    // a から c までの範囲に棒を1本描く
+    const seg = (cls, x, a, c) => {
+      const top = Math.min(y(a), y(c)), h = Math.max(1, Math.abs(y(a) - y(c)));
+      parts.push(`<rect class="${cls}" x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5"></rect>`);
+    };
     b.vals.forEach((v, i) => {
       if (v === null) return;
       const x = padL + slot * i + (slot - bw) / 2;
-      // 相殺で 0 の日は、取引があったことだけ分かるよう 0 の線上に薄い印を置く
-      const h = v === 0 ? 1.5 : Math.max(1, Math.abs(y(v) - y(0)));
-      const top = v === 0 ? y(0) - 0.75 : Math.min(y(0), y(v));
-      parts.push(`<rect class="bar" x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5"></rect>`);
+      if (split) {
+        const { s, f } = b.parts[i];
+        if (s) seg('bar', x, 0, s);
+        if (f) {
+          const base = (f > 0) === (s > 0) ? s : 0; // 同じ向きなら株の先に積む
+          seg('bar bar-f', x, base, base + f);
+        }
+        return;
+      }
+      seg(currentInst === 'future' ? 'bar bar-f' : 'bar', x, 0, v); // 先物だけのときもグレー
     });
     b.labels.forEach((l, i) => {
       if (l) parts.push(`<text class="ch-label" x="${(padL + slot * (i + 0.5)).toFixed(1)}" y="${H - 4}" text-anchor="middle">${l}</text>`);
